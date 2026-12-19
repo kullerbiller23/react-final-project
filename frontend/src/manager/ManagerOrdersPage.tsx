@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router'
 import { api, toApiError, type Order, type OrderStatus } from '../api/client'
 import { ordersQuery } from '../api/orders'
 import Pagination from '../components/Pagination'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatDate, formatPrice } from '../lib/format'
 import { statusLabels, transitionLabels } from '../lib/statuses'
 import ManagerActionDialog from './ManagerActionDialog'
@@ -88,6 +89,7 @@ function OrderRow({ order }: { order: Order }) {
 }
 
 export default function ManagerOrdersPage() {
+  useDocumentTitle('Заказы магазина')
   const [searchParams, setSearchParams] = useSearchParams()
   const statusParam = searchParams.get('status')
   const status = isStatus(statusParam) ? statusParam : undefined

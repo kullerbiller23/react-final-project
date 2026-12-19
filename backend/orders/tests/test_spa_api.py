@@ -121,6 +121,27 @@ class SpaApiTests(APITestCase):
         self.assertEqual(with_comment.status_code, 200)
         self.assertEqual(with_comment.data["status"], "cancelled")
 
+    def test_checkout_ignores_client_prices_and_status(self):
+        self.client.force_authenticate(self.buyer)
+        self.client.post("/api/cart/items/", {"product": self.book.pk})
+        response = self.client.post(
+            "/api/orders/",
+            {
+                **CHECKOUT,
+                "delivery_method": "pickup",
+                "price": "1.00",
+                "total": "1.00",
+                "subtotal": "0.00",
+                "status": "delivered",
+                "items": [{"product": self.book.pk, "price": "1.00", "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["total"], "990.00")
+        self.assertEqual(response.data["status"], "new")
+        self.assertEqual(response.data["items"][0]["price"], "990.00")
+
 
 class SchemaContractTests(SimpleTestCase):
     def test_openapi_schema_has_no_errors_or_warnings(self):

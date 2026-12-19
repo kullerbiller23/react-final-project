@@ -1,6 +1,6 @@
 # Правила проекта для ИИ-ассистентов
 
-Магазин: Django 6.1 + DRF + PostgreSQL 16 (`backend` в корне репозитория), фронтенд — React 19 + TypeScript в `frontend/`. Всё запускается через `docker compose up`.
+Магазин: Django 6.1 + DRF + PostgreSQL 16 в `backend/`, фронтенд — React 19 + TypeScript в `frontend/`. Всё запускается через `docker compose up`.
 
 ## Бэкенд
 - Бизнес-логика — в `services.py` или методах моделей, не во view. Операции с несколькими объектами — `transaction.atomic`, где возможна гонка — `select_for_update`.

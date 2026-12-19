@@ -1,10 +1,11 @@
 import type { ComponentType } from 'react'
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, redirect } from 'react-router'
 import { orderQuery } from './api/orders'
 import { categoriesQuery, productQuery, productsQuery } from './api/queries'
 import { meQuery, requireManager, requireUser } from './auth/session'
 import CartPage from './cart/CartPage'
 import { parseCatalogParams } from './lib/catalogParams'
+import StaffLayout from './manager/StaffLayout'
 import { queryClient } from './queryClient'
 import CatalogPage from './routes/CatalogPage'
 import NotFoundPage from './routes/NotFoundPage'
@@ -77,21 +78,40 @@ export const router = createBrowserRouter([
           return null
         },
       },
-      {
-        path: 'manager',
-        ErrorBoundary: RouteError,
-        loader: async ({ request }) => {
-          await requireManager(request)
-          return null
-        },
-        children: [
-          {
-            path: 'orders',
-            lazy: () => page(import('./manager/ManagerOrdersPage')),
-          },
-        ],
-      },
       { path: '*', Component: NotFoundPage },
+    ],
+  },
+  {
+    path: '/manager',
+    Component: StaffLayout,
+    ErrorBoundary: RouteError,
+    HydrateFallback: () => <p className="muted">Загрузка…</p>,
+    loader: async ({ request }) => {
+      await requireManager(request)
+      return null
+    },
+    children: [
+      { index: true, loader: () => redirect('/manager/orders') },
+      {
+        path: 'orders',
+        lazy: () => page(import('./manager/ManagerOrdersPage')),
+      },
+      {
+        path: 'products',
+        lazy: () => page(import('./manager/StaffProductsPage')),
+      },
+      {
+        path: 'products/new',
+        lazy: () => page(import('./manager/StaffProductFormPage')),
+      },
+      {
+        path: 'products/:id/edit',
+        lazy: () => page(import('./manager/StaffProductFormPage')),
+      },
+      {
+        path: 'reviews',
+        lazy: () => page(import('./manager/ReviewModerationPage')),
+      },
     ],
   },
 ])

@@ -51,3 +51,36 @@ test('покупатель не попадает в раздел менедже�
   await page.goto('/manager/orders')
   await expect(page.getByRole('heading', { name: 'Нет доступа' })).toBeVisible()
 })
+
+test('новый покупатель: регистрация → поиск → корзина → заказ → личный кабинет', async ({ page }) => {
+  const username = `e2e_${Date.now()}`
+  const password = 'E2eBuyer-2026!Qx7'
+  await page.goto('/register')
+  await page.getByLabel('Имя пользователя').fill(username)
+  await page.getByLabel('Электронная почта').fill(`${username}@example.com`)
+  await page.getByLabel('Пароль', { exact: true }).fill(password)
+  await page.getByLabel('Пароль ещё раз').fill(password)
+  await page.getByRole('button', { name: 'Зарегистрироваться' }).click()
+
+  await expect(page).toHaveURL('/')
+  await expect(page.getByRole('button', { name: 'Выйти' })).toBeVisible()
+  await page.getByLabel('Поиск').fill('канбан')
+  const product = page.getByRole('link', { name: 'Книга «Канбан»' })
+  await expect(product).toBeVisible()
+  await expect(page).toHaveURL(/\?q=/)
+  await product.click()
+  await page.getByRole('button', { name: 'В корзину' }).click()
+  await expect(page.getByRole('link', { name: /Корзина: 1 шт\./ })).toBeVisible()
+
+  await page.getByRole('link', { name: /Корзина/ }).click()
+  await page.getByRole('link', { name: 'Оформить заказ' }).click()
+  await page.getByLabel('Получатель').fill('Новый Покупатель')
+  await page.getByLabel('Телефон').fill('+7 913 000-00-00')
+  await page.getByRole('button', { name: 'Подтвердить заказ' }).click()
+  await expect(page).toHaveURL(/\/orders\/\d+$/)
+  await expect(page.getByText('Заказ оформлен. Спасибо!')).toBeVisible()
+
+  await page.getByRole('link', { name: 'Мои заказы' }).click()
+  await expect(page).toHaveURL('/orders')
+  await expect(page.getByRole('link', { name: /Заказ №\d+/ }).first()).toBeVisible()
+})

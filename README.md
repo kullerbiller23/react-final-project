@@ -1,410 +1,221 @@
-# Corporate IS — Lab 10
+# Финальный проект блока React — интернет-магазин
 
-Лабораторная работа №10: **Фронтенд на прод-стенде — образ nginx со сборкой React, кэширование, CSP, релиз 1.2.0**.
+Django + DRF + PostgreSQL и SPA на React + TypeScript. Покупатель работает в витрине, персонал — в отдельном React-рабочем месте. Реализован модуль **М1 «Отзывы и рейтинг»**; расширения: **R1 TypeScript**, **R5 E2E Playwright**, **R6 разбиение кода**, **R8 корзина на сервере**.
 
-Интернет-магазин на Django: каталог и поиск PostgreSQL, корзина, заказы с промокодами и письмами, личный кабинет, панель менеджера, REST API с JWT, production-подобный стенд, SPA на React 19 + TypeScript 7. В лабораторной №10 React-сборка упакована в отдельный образ `shop-nginx`, nginx раздаёт SPA с `try_files`, хешированные ассеты кэшируются на год, `index.html` — без кэша, добавлены CSP и заголовки безопасности, код разбит на ленивые чанки, Zod переведён в `jitless`, выпущен релиз 1.2.0 и проверен откат вместе с инфраструктурой.
+Проект вырос из лабораторных №1–10. Предыдущая версия перед финальной доработкой — тег `v1.2.0`, итоговая — **`v2.0`**.
 
-## Стек
+## Быстрый запуск с нуля
 
-- Python 3.13 в контейнере (`python:3.13-slim`), Python 3.15.2 на хосте для IDE/pre-commit
-- Django 6.1.4, Django REST Framework 3.18.3
-- `djangorestframework-simplejwt==5.5.1`, `django-filter==26.2`, `django-environ==0.14.0`, `psycopg2-binary==2.9.13`, `Pillow==13.0.0`
-- `gunicorn==26.2.0`, `nginx:1.29-alpine` (production-стенд)
-- PostgreSQL 16 (`pg_trgm`), Docker Compose, Mailpit (`axllent/mailpit`)
-- `django-debug-toolbar` 9.0.0 (dev), `ruff==0.17.1`, `pre-commit==4.7.0`, `coverage==7.16.2`
-- `drf-spectacular==0.30.0`, генератор типов `openapi-typescript@7.13.0` (через npx)
-- Фронтенд: React 19.3.1, TypeScript 7.0.2, Vite 8.4.4, TanStack Query 5.108.9, React Router 8.5.5, `openapi-fetch` 0.17.0; Vitest 5.1.2, Testing Library 16.3.3, MSW 3.0.12, `oxlint` 1.97.0; в Docker — `node:24-slim`
-- `react-hook-form` 7.94.0, `zod` 4.6.7, `@hookform/resolvers` 7.0.22, `@playwright/test` 1.66.1
-- `rollup-plugin-visualizer` 7.3.0 (dev; подключается только при `ANALYZE=1`)
+Нужны Docker Desktop, Git и Node.js 24+ (Node нужен для тестов; само приложение запускается в Docker).
 
-## Что реализовано
+```powershell
+git clone https://github.com/kullerbiller23/react-final-project.git
+cd react-final-project
+Copy-Item .env.example .env
+docker compose up -d --build
+docker compose exec web python manage.py migrate
+docker compose exec web python manage.py seed_demo
+```
 
-### Корзина (`cart`)
+Открыть: **http://localhost:5173/**
+Swagger UI: **http://localhost:8000/api/docs/**
+Mailpit: **http://localhost:8025/**
 
-- `Cart` — одна корзина на пользователя, у гостя в сессии хранится только `cart_id`; `CartItem` с уникальностью «корзина + товар» и количеством ≥ 1.
-- `cart/services.py`: `get_cart()`, `set_quantity()` (ограничивает количество остатком товара), `add_to_cart()`, `merge_carts()` в транзакции.
-- Сигнал `user_logged_in` сливает гостевую корзину с пользовательской (суммирует количества с учётом остатков), гостевая корзина удаляется.
-- `cart/context_processors.py` добавляет `cart_count` в шапку; у анонима без корзины нет лишнего SQL-запроса, тест лабы №5 на 4 запроса каталога проходит.
-- Только POST-операции: `POST /cart/add/<product_id>/`, `POST /cart/update/<product_id>/`; количество 0 удаляет позицию. Шаблон `cart_detail.html`, кнопка «В корзину» на карточке товара.
-- Admin корзин с inline `CartItem` и autocomplete товара.
+`seed_demo` можно запускать повторно: дублей нет. Он создаёт 30 товаров и 10 категорий, пользователей `buyer`, `manager`, 7 одобренных отзывов на первый товар (для кнопки «Показать ещё») и 3 отзыва в очереди модерации. Чтобы создать картинки, используется Pillow; при повторном запуске отсутствующие файлы картинок догенерируются.
 
-### Заказы (`orders`)
+### Демо-пользователи
 
-- `PromoCode`: код приводится к верхнему регистру, срок действия, лимит `max_uses`, счётчик `used_count`; `is_valid_now()`.
-- `Order`: покупатель, статус (`new → confirmed → shipped → delivered`, отмена из `new`/`confirmed`), доставка (`pickup`/`courier`), суммы `subtotal`, `discount`, `delivery_cost`, `total`, `CheckConstraint courier_order_has_address`.
-- `OrderItem` хранит снимок `product_name` и `price` (старые заказы не зависят от изменения цены товара), `OrderStatusLog` — история смены статусов.
-- `orders/services.py`: `place_order()` — `@transaction.atomic`, `select_for_update()` товаров в порядке `pk` (защита от гонок и deadlock), проверка активности/остатка, промокод с блокировкой строки, расчёт скидки и доставки (курьер 500 ₽, бесплатно от 5000 ₽ после скидки), списание остатков через `F()`, `used_count + 1`, история, очистка корзины, письмо через `transaction.on_commit`.
-- Проверка «курьер ⇒ адрес» есть в трёх местах: `CheckoutForm.clean` (ошибка поля формы), `place_order` (источник истины для всех входов, включая API) и `CheckConstraint` в БД (последний рубеж).
-- `change_status()` — переходы только по таблице `Order.TRANSITIONS`, читает строку под `select_for_update`; при отмене возвращает остатки; `cancel_by_customer` перечитывает заблокированную строку, проверяет владельца и статус (нельзя отменить уже подтверждённый заказ по устаревшему объекту).
-- Письма `orders/notifications.py` рендерят текстовые шаблоны и отправляют после COMMIT; ошибка SMTP (`OSError`) логируется через `logger.exception` и не отменяет заказ. Настройка Django 6.1 — `MAILERS` (SMTP); `EMAIL_HOST`/`EMAIL_PORT` в web переопределены на `mailpit:1025`, `DEFAULT_FROM_EMAIL` из env. Логгер `orders` настроен в `LOGGING`.
-- Форма и страницы заказов: `CheckoutForm`, `CheckoutView`, `OrderListView`, `OrderDetailView`, POST `order_cancel`; шаблоны `checkout.html`, `order_list.html`, `order_detail.html`; ссылки «Корзина», «Мои заказы», «Панель менеджера» в шапке.
-- Admin: `OrderAdmin` — позиции и история только для чтения, суммы/статус/покупатель только для чтения, удаление заказа запрещено; действия «Подтвердить», «Передать в доставку», «Отметить доставленными», «Отменить (вернуть товары на склад)» вызывают `change_status`. `PromoCodeAdmin` с поиском/фильтром.
-- Команда `setup_groups` создаёт/обновляет группу «Менеджеры магазина» с 12 правами (просмотр/изменение заказов, промокодов, товаров, категорий, отзывов). В локальной БД `manager`: `is_staff=True`, `is_superuser=False`, состоит в этой группе и привязан к сотруднику.
+| Роль | Логин | Пароль | Возможности |
+|---|---|---|---|
+| Покупатель | `buyer` | `buyer12345` | каталог, корзина, оформление, «Мои заказы», отзыв при `can_review=true` |
+| Сотрудник | `manager` | `manager12345` | заказы и статусы, товары с фото, очередь отзывов |
 
-### REST API и права
+`manager` — `is_staff=True`, не superuser, в группе «Менеджеры магазина» (право `orders.change_order`). `buyer` не staff. Пароли задаёт `seed_demo`.
 
-- JWT: `POST /api/auth/token/` (username/password → `access`, `refresh`), `POST /api/auth/token/refresh/`. В JWT: `user_id`, `token_type`, `exp`, `iat`; access живёт 15 минут, refresh — 7 дней (переменные `JWT_ACCESS_MINUTES`, `JWT_REFRESH_DAYS`).
-- По умолчанию DRF: `JWTAuthentication` (первым), `SessionAuthentication`, `DEFAULT_PERMISSION_CLASSES = IsAuthenticated`, пагинация по 20. Каталог явно открыт: `permission_classes = [AllowAny]` у `CategoryViewSet` и `ProductViewSet`; действие отзывов использует `IsAuthenticatedOrReadOnly`.
-- Корзина API (нужен access-токен): `GET /api/cart/`, `POST /api/cart/items/`, `PATCH|DELETE /api/cart/items/<product_id>/`. Создание корзины для гостя/сессии осталось для HTML, API требует аутентификацию.
-- Заказы API: `GET /api/orders/` (свои для покупателя, все для менеджера), `POST /api/orders/` (оформление из корзины), `GET /api/orders/<id>/`, `POST /api/orders/<id>/cancel/`, `POST /api/orders/<id>/status/` (только `orders.change_order`). `OrderSerializer` только для чтения; `CheckoutSerializer` и `StatusChangeSerializer` — для записи.
-- `orders/api.py`: `IsOrderManager` проверяет `orders.change_order`, покупатель получает 403 на смену статуса; чужой заказ в queryset покупателя отсутствует → 404. Менеджер видит все заказы.
-- `/api/employees/` закрыт для покупателей: `StrictDjangoModelPermissions` требует `view_<model>` для GET/HEAD (обычный `DjangoModelPermissions` чтение не проверяет). Для покупателя — 403, анонимно — 401, суперпользователь — 200. Явная сортировка `order_by` убирает предупреждение пагинации о неупорядоченном списке.
-- Изменение поведения: анонимный запрос больше не получает 403 там, где требуется вход — с JWT первым аутентификатором возвращается **401** (`WWW-Authenticate: Bearer`). Тест `test_review_via_api_requires_auth` обновлён с 403 на 401.
+### Запуск без Docker (вариант из протокола защиты)
+
+Docker всё равно нужен для PostgreSQL.
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d db
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env     # DATABASE_URL уже указывает на localhost:5432
+python manage.py migrate
+python manage.py seed_demo
+python manage.py runserver
+```
+
+Во втором терминале:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env
+npm ci
+npm run dev
+```
+
+Vite проксирует `/api` на адрес из `VITE_API_URL` (`http://127.0.0.1:8000`). В Docker Compose используется `http://web:8000`. CORS для `http://localhost:5173` и `http://127.0.0.1:5173` настроен через `django-cors-headers`.
+
+Остановить dev-стек: `docker compose down` (данные в volume сохраняются). Стенд с gunicorn, nginx и HTTPS из lab10 остаётся в `docker-compose.prod.yml`; его отдельные локальные секреты `.env.prod`, `nginx/certs/` и `backups/` в Git не входят.
 
 ## Структура
 
 ```text
-corporate-is-lab6/
-├── cart/
-│   ├── models.py, services.py, signals.py, apps.py, context_processors.py
-│   ├── views.py, urls.py, admin.py, api.py
-│   ├── templates/cart/cart_detail.html
-│   ├── migrations/0001_initial.py
-│   └── tests/{test_cart.py, test_api.py}
-├── orders/
-│   ├── models.py, services.py, notifications.py, forms.py, views.py, urls.py, admin.py
-│   ├── serializers.py, api.py
-│   ├── templates/orders/{checkout,order_list,order_detail}.html, orders/email/*.txt
-│   ├── management/commands/setup_groups.py
-│   ├── migrations/0001_initial.py
-│   └── tests/{test_services.py, test_views.py, test_api.py}
-├── catalog/, accounts/, employees/, config/, templates/
-├── requirements/{base,dev}.txt, Dockerfile, docker-compose.yml, .env.example
-└── README.md
+backend/                 Django + DRF
+  accounts/              пользователь, регистрация, /api/auth/me/, IsManager
+  catalog/               категории, товары, отзывы, API модерации и staff CRUD
+  cart/  orders/         корзина и заказы, сервисный слой
+  employees/             сотрудники и отделы
+  config/settings/       base / dev / test / prod
+  requirements.txt       плюс requirements/base.txt и dev.txt
+  manage.py  Dockerfile  docker/  pyproject.toml
+frontend/                React 19 + TypeScript strict
+  src/api/client.ts      openapi-fetch + JWT middleware
+  src/api/queries.ts     product/review queryOptions
+  src/api/staff.ts       staff API
+  src/auth/  src/cart/   сессия, корзина, формы
+  src/manager/           StaffLayout, заказы, товары, модерация
+  src/orders/ src/routes/ src/components/ src/hooks/
+  e2e/                   Playwright
+  Dockerfile             shop-nginx: build React → nginx
+nginx/default.conf       SPA, /assets, CSP, прокси Django
+docker-compose.yml       dev: db + web + frontend(Vite) + mailpit
+docker-compose.prod.yml  стенд: db + migrate + web(gunicorn) + nginx(shop-nginx) + smoke + mailpit
 ```
 
-## Запуск в Docker
+## Роли и сценарии (по протоколу приёмки)
 
-```powershell
-git clone https://github.com/kullerbiller23/corporate-is-lab6.git
-cd corporate-is-lab6
-Copy-Item .env.example .env
-# заполнить SECRET_KEY и пароли; в Linux/macOS: cp .env.example .env
-docker compose up -d --build
-docker compose exec web python manage.py migrate
-docker compose exec web python manage.py setup_groups
-docker compose exec web python manage.py seed_catalog --images   # если каталог ещё пуст
-docker compose exec web python manage.py createsuperuser
+**Покупатель может:**
+1. зарегистрироваться, войти по JWT, выйти; после входа вернуться на страницу, куда шёл;
+2. искать товары, фильтровать по категории, цене, наличию, скидке, сортировать; ссылка на выдачу сохраняет параметры;
+3. открыть карточку товара, увидеть цену, остаток, рейтинг, одобренные отзывы; нажать «Показать ещё»;
+4. добавить товар в корзину гостем (localStorage); после входа корзина переносится на сервер через `/api/cart/merge/`;
+5. оформить самовывоз или курьерскую доставку, применить промокод, увидеть ошибки под полями/в root;
+6. открыть «Мои заказы», заказ с историей, отменить новый заказ по `can_cancel`;
+7. оставить отзыв, если API товара вернул `can_review=true`; после отправки отзыв уходит на модерацию, форма исчезает;
+8. после одобрения отзыва сотрудником увидеть его в списке и обновлённый рейтинг (после обновления/инвалидации кэша).
+
+**Сотрудник может:**
+1. открыть рабочее место `/manager` (покупателю оно недоступно → «Нет доступа»);
+2. видеть все заказы, фильтровать по статусу, страница — в адресе;
+3. нажать только допустимый переход статуса; для отмены обязателен комментарий (на клиенте и сервере); действия подтверждаются модальным окном с фокусом/Escape;
+4. открыть список товаров (включая скрытые), добавить товар с фото, отредактировать его, увидеть предпросмотр выбранного файла;
+5. открыть очередь отзывов на модерации, нажать «Одобрить»/«Отклонить» — строка исчезает сразу, публичные данные и рейтинг инвалидируются.
+
+**Негативные проверки:**
+- чужой заказ по `/orders/<id>/` или `/api/orders/<id>/` → 404; покупатель видит только свои заказы в `/api/orders/`;
+- `/api/staff/*` покупателю → 403, аноним → 401; `/manager/*` покупателю → «Нет доступа»;
+- недопустимый переход статуса → 400, отмена менеджером без комментария → 400;
+- цена/сумма/статус/items, присланные клиентом в checkout, игнорируются (тест `test_checkout_ignores_client_prices_and_status`);
+- недопустимый отзыв/повторный отзыв → 400/403 по правилам; отзыв без одобрения не попадает в публичный список;
+- количество больше остатка ограничивается сервером; чужой товар в staff API требует прав;
+- истёкший access обновляется одним refresh-запросом и запрос повторяется; при остановленном Django форма показывает ошибку сервера, а ErrorBoundary — понятное сообщение;
+- в `config/settings/test.py` для тестов быстрый хешер; `DEBUG=False` на prod-настройках.
+
+## Модуль М1 — отзывы и рейтинг
+
+- Модель `Review` получила `moderation_status`: `pending`, `approved`, `rejected` (миграция `catalog.0003_review_moderation_status`); `is_published` остаётся для рейтинга.
+- `GET /api/catalog/products/<slug>/` и список товаров возвращают `can_review`: `true` только аутентифицированному пользователю, который ещё не оставлял отзыв на этот товар.
+- `GET /api/catalog/products/<slug>/reviews/?page=N` — только одобренные, по **5** на страницу (`ReviewPagination`), ответ `{count, next, previous, results}`. В React `useInfiniteQuery` + кнопка **«Показать ещё»**; предыдущие страницы не теряются.
+- `POST /api/catalog/products/<slug>/reviews/` — только аутентифицированный; отзыв создаётся `is_published=False`, `moderation_status='pending'`; он не виден публично до одобрения. Повторный отзыв → 400.
+- `GET /api/staff/reviews/` — очередь только `pending` (персонал). `POST .../<id>/approve/` и `.../reject/` меняют статус; после действия объект пропадает из очереди. React-страница модерации сразу убирает строку из кэша и инвалидирует товары; после одобрения `with_rating()` пересчитывает рейтинг и `reviews_count`.
+- Форма отзыва показывается только если API товара вернул `can_review=true`. `StarRating` — свой компонент: `role=radiogroup`, 5 кнопок `role=radio`, roving `tabIndex`, стрелки/Home/End, Enter/Space, `aria-checked`, видимый фокус. `ReviewForm` использует React Hook Form + Zod; серверный массив-ошибка показывается `role=alert` над формой. После 201 инвалидируются `reviewsQuery(slug)` и `productQuery(slug)`.
+- Тесты: backend `catalog/tests/test_staff_api.py` (5 тестов: права staff, создание/редактирование с фото, валидация цены, can_review, модерация, пагинация, CORS — фактически 8 в файле), плюс фронтенд `Reviews.test.tsx` и `ReviewForm.test.tsx`; живая проверка — см. ниже.
+
+### Выбранные расширения
+
+- **R1 TypeScript:** весь `frontend/src` на TypeScript, `strict: true` в `tsconfig.app.json` и `tsconfig.node.json`; типы API генерируются из OpenAPI (`npm run api:types`); `any` в исходниках фронтенда нет (кроме отсутствия, проверяется `rg '\bany\b' src`); `npm run typecheck` и `npm run build` проходят.
+- **R5 E2E:** Playwright Chromium, `frontend/e2e/shop.spec.ts`: гость → корзина → вход → checkout; менеджер подтверждает заказ через модалку; покупатель → «Нет доступа»; новый покупатель: регистрация → поиск → корзина → заказ → «Мои заказы». **4 теста проходят** (`npm run e2e`; для HTTPS-стенда `E2E_BASE_URL=https://localhost`).
+- **R6 Разбиение кода:** lazy-маршруты и lazy `ReviewForm`, `React.lazy`+Suspense; `rollup-plugin-visualizer` только при `ANALYZE=1`. До/после: основной JS **519.36 → 383.95 kB** (−26.1%), gzip **160.56 → 120.31 kB**; RHF+Zod — в общем lazy-чанке 128.42 kB; staff-страницы отдельными файлами 1.2–5.05 kB. Подробности и топ-3 модуля — в [frontend/BUILD_ANALYSIS.md](frontend/BUILD_ANALYSIS.md).
+- **R8 Корзина на сервере:** у вошедшего `Cart` в БД; гостевая в `localStorage['shop-guest-cart']`; при входе `POST /api/cart/merge/` в транзакции суммирует позиции с ограничением остатка; повторно не дублирует; `guestCart.clear()` после успеха. Правило покрыто backend `test_merge_adds_guest_items_skips_hidden_and_respects_stock` (2+2 при остатке 3 → 3, скрытый товар игнорируется) и `session.test.ts` (гостевая корзина переносится и очищается).
+
+Дополнительно в проекте есть OpenAPI (`/api/schema/`, `/api/docs/`, strict `--fail-on-warn`), Docker Compose, токен-обновление одним запросом, error boundary, JWT-защита маршрутов, адаптивность 360 px и тёмная/светлая схема из CSS-переменных lab10. Их можно предъявить как дополнительные расширения (R7, R9-подобные решения не заявляются).
+
+## Адреса API (все под `/api/`, если не указано иное)
+
+| Метод | Адрес | Доступ | Назначение |
+|---|---|---|---|
+| GET | `/healthz/` | все | проверка приложения/БД, версия из `config.__version__` |
+| GET | `/api/schema/` | все | OpenAPI YAML |
+| GET | `/api/docs/` | все | Swagger UI |
+| POST | `/api/auth/token/` | все | JWT access + refresh |
+| POST | `/api/auth/token/refresh/` | все (refresh в теле) | новый access |
+| POST | `/api/auth/register/` | все | регистрация, валидация пароля Django; 201 |
+| GET | `/api/auth/me/` | вошедший | id, username, email, имя, фамилия, is_manager |
+| GET, POST | `/api/employees/` | аутентификация; изменение по правам модели (`StrictDjangoModelPermissions`) | список/создание сотрудников |
+| GET, PUT, PATCH, DELETE | `/api/employees/{id}/` | права модели | сотрудник |
+| GET, POST | `/api/departments/` | то же | отделы |
+| GET, PUT, PATCH, DELETE | `/api/departments/{id}/` | то же | отдел |
+| GET | `/api/catalog/categories/` | все | плоский список категорий с parent-slug |
+| GET | `/api/catalog/categories/{slug}/` | все | категория |
+| GET | `/api/catalog/products/` | все | список active, пагинация; query `q`, `category`, `price_min`, `price_max`, `in_stock`, `on_sale`, `ordering` (`price`, `-price`, `-rating`, `created_at`, `-created_at`, `name`, `-name`), `page` |
+| GET | `/api/catalog/products/{slug}/` | все | товар + rating, reviews_count, **can_review** |
+| GET | `/api/catalog/products/{slug}/reviews/` | все | одобренные отзывы, **5 на странице** (`page`) |
+| POST | `/api/catalog/products/{slug}/reviews/` | вошедший, ещё не оставивший отзыв | создать отзыв → `pending` (201; повтор 400) |
+| GET | `/api/catalog/suggest/?q=` | все | подсказка при опечатке (trigram), `{suggestion, slug}` |
+| GET | `/api/cart/` | вошедший | корзина: items/count/total |
+| POST | `/api/cart/items/` | вошедший | добавить `{product, quantity}`, ограничить остатком |
+| PATCH, DELETE | `/api/cart/items/{product_id}/` | владелец корзины | изменить количество (`0` удаляет) / удалить позицию |
+| POST | `/api/cart/merge/` | вошедший | перенести `{items:[{product,quantity}]}` из localStorage, пропустить снятые, ограничить остатком |
+| GET, POST | `/api/orders/` | вошедший | список только своих (менеджер видит все); создание заказа только из серверной корзины |
+| GET | `/api/orders/{id}/` | владелец или менеджер с правом | заказ, items, history, allowed_transitions, can_cancel |
+| POST | `/api/orders/{id}/cancel/` | владелец, статус `new` | отмена покупателем (возврат остатков, комментарий «Отменён покупателем») |
+| POST | `/api/orders/{id}/status/` | только staff с `orders.change_order` | смена статуса; допустимые переходы только из `Order.TRANSITIONS`; отмена требует комментарий |
+| GET, POST | `/api/staff/products/` | только `IsManager` (сотрудник) | все товары (включая is_active=False) / создать товар, multipart-фото |
+| GET, PUT, PATCH, DELETE | `/api/staff/products/{id}/` | только staff | чтение/изменение/удаление товара; фото multipart |
+| GET, POST | `/api/staff/categories/` | только staff | категории, создание |
+| GET, PUT, PATCH, DELETE | `/api/staff/categories/{id}/` | только staff | изменение категории |
+| GET | `/api/staff/reviews/` | только staff | очередь отзывов `moderation_status=pending` |
+| GET | `/api/staff/reviews/{id}/` | только staff | ожидающий отзыв |
+| POST | `/api/staff/reviews/{id}/approve/` | только staff | одобрить → `is_published=True`, `approved`; исчезает из очереди |
+| POST | `/api/staff/reviews/{id}/reject/` | только staff | отклонить → `is_published=False`, `rejected`; исчезает из очереди |
+
+`IsManager` определён в `backend/accounts/permissions.py`: требуются аутентификация и право `orders.change_order`. Все staff-адреса возвращают анониму 401, покупателю 403. Публичный каталог и токены — явные `AllowAny`; остальные API по умолчанию `IsAuthenticated`. У покупателя `OrderViewSet.get_queryset()` фильтрует `user=request.user`, поэтому чужой заказ — 404. `CheckoutSerializer` не содержит price/total/status/items: эти поля клиента игнорируются.
+
+### Примеры JSON
+
+`POST /api/auth/token/` (200):
+```json
+{"refresh":"<jwt>","access":"<jwt>"}
 ```
 
-- Сайт: <http://localhost:8000/>
-- Admin: <http://localhost:8000/admin/>
-- Почтовый ящик Mailpit: <http://localhost:8025/>
-- Swagger/OpenAPI не подключался; browsable API — на `/api/catalog/products/`, `/api/orders/` и других эндпоинтах.
+`GET /api/auth/me/` (Bearer access):
+```json
+{"id":2,"username":"buyer","email":"buyer@example.com","first_name":"Анна","last_name":"Смирнова","is_manager":false}
+```
 
-Для уже существующего volume с БД lab5 данные сохранены: 13 сотрудников, 2 отдела, 10 категорий, 30 товаров, пользователи `admin`, `manager`, `buyer_lab5`. При переносе/запуске уже существующий volume может вызвать предупреждение Compose, что он создан не Compose — это не мешает работе.
+`GET /api/catalog/products/?q=канбан&ordering=-price`:
+```json
+{"count":1,"next":null,"previous":null,"results":[{"id":7,"name":"Книга «Канбан»","slug":"bk-007","sku":"BK-007","price":"1190.00","old_price":null,"discount_percent":0,"stock":40,"in_stock":true,"rating":null,"reviews_count":0,"can_review":false}]}
+```
 
-### Почта
+`POST /api/orders/` (Bearer, Content-Type: application/json):
+```json
+{"full_name":"Анна Смирнова","phone":"8 (913) 555-12-34","email":"buyer@example.com","delivery_method":"pickup","address":"","comment":"","promo_code":""}
+```
+Ответ 201 содержит `id`, `status: "new"`, `items` с ценами сервера, `total`, `allowed_transitions: []`, `can_cancel: true`. Курьер без адреса → 400; `delivery_method` отсутствует → 400; неизвестные поля вроде `price` игнорируются.
 
-`MAILERS` в `config/settings/base.py` настроен на SMTP `EMAIL_HOST` (в web — `mailpit`) и `EMAIL_PORT` (1025). Сервис `mailpit` в `docker-compose.yml` публикует веб-интерфейс на 8025. В тестах используется тестовый e-mail backend Django; реальная отправка проверена через Mailpit. После проверки ручного сценария в Mailpit были видны письма «Заказ №… оформлен» и письма об изменении статуса.
+`GET /api/catalog/products/nb-001/reviews/?page=1`:
+```json
+{"count":7,"next":"http://localhost:8000/api/catalog/products/nb-001/reviews/?page=2","previous":null,"results":[{"id":3,"author":"reader3","rating":5,"text":"Демонстрационный отзыв покупателя №3.","created_at":"2026-12-19T11:00:00Z"}]}
+```
+(в реальном ответе 5 объектов).
 
-## Основные команды
+`POST /api/staff/products/` — `multipart/form-data`: текстовые поля `name`, `slug`, `sku`, `category` (id), `description`, `price`, `old_price` (или пусто), `stock`, `is_active` и файл `image`. Ответ 201 — `StaffProduct`.
+
+## Модуль, расширения и проверки
 
 ```powershell
-docker compose ps
-docker compose logs -f web
+# из корня репозитория
 docker compose exec web python manage.py check
-docker compose exec web python manage.py migrate
-docker compose exec web python manage.py setup_groups
-docker compose exec web python manage.py test --settings=config.settings.test
-docker compose exec web coverage run manage.py test --settings=config.settings.test
-docker compose exec web coverage report --fail-under=80
-docker compose exec web coverage html     # htmlcov/index.html на хосте
-```
-
-`config/settings/test.py` использует `MD5PasswordHasher`, чтобы не тратить время на медленный хешер: 41 тест идёт менее секунды. Запуск без `--settings=config.settings.test` тоже корректен. `coverage` настроен в `pyproject.toml`; `.coverage` и `htmlcov/` в `.gitignore`.
-
-## Тесты и покрытие
-
-- **41 тест, все OK**: 34 теста из lab8 (включая 2 API-теста подсказок), 5 новых API-тестов SPA (регистрация, me, merge корзины, delivery_method, allowed_transitions), контрактный тест OpenAPI и API-тест обязательного комментария при отмене менеджером.
-- Дополнительный тест: `cart/tests/test_api.py::CartApiStockLimitTests::test_patch_quantity_more_than_stock_is_limited` — `PATCH /api/cart/items/<id>/` с количеством 999 для товара с остатком 3 возвращает `quantity=3`, `count=3`, `total=3000.00`.
-- `coverage report` после lab9: **TOTAL 1148 statements, 138 missed, 88%** (порог `--fail-under=80` пройден). Наименее покрыты `seed_catalog` (0%, демонстрационная команда), HTML-ветки корзины/заказов и admin-действия; критические сервисы заказов и API — 88–96%.
-- Проверено, что 29 исходных тестов после включения JWT дают ожидаемое изменение: тест отзыва каталога с анонимным POST теперь ждёт 401 вместо 403.
-
-## Ручные проверки
-
-- Корзина: добавление, изменение количества (больше остатка → ограничение остатком), слияние гостевой корзины при входе; счётчик в шапке; 4 SQL-запроса страницы каталога сохранены.
-- Сервис заказа до появления проверки в сервисе: курьер без адреса → `IntegrityError` `courier_order_has_address`, транзакция откатилась, заказ не создан, остаток и корзина целы; с адресом заказ №2 создан, остаток KT-001 40→38, письмо после COMMIT попало в Mailpit (всего 1 сообщение).
-- После добавления проверки в сервис API-заказ курьером без адреса возвращает **400** «Для доставки курьером укажите адрес.», а не 500.
-- Checkout через сайт: курьер без адреса → ошибка формы; с адресом и промокодом `student10` → subtotal 2990.00, discount 299.00, delivery 500.00, total 3191.00; остаток KT-001 38→37; письмо; отмена → статус `cancelled`, история `new → cancelled`, остаток 38, `used_count` не уменьшился; второй заказ с тем же промокодом → `used_count=2`, третий → ошибка промокода; после трёх попыток заказ не создан.
-- `setup_groups`: «Менеджеры магазина» — 12 прав. `manager`: `is_staff=True`, `is_superuser=False`, в группе, привязан к Смирновой. В admin видна только разрешённая часть; у заказа нет редактируемого статуса и удаления (удаление → 403); действие «Отметить доставленными» для нового заказа даёт предупреждение и не меняет статус; у менеджера в шапке есть «Панель менеджера», у покупателя — нет.
-- API-цепочка на реальном HTTP: JWT для buyer/manager/admin; без токена `/api/orders/` → 401; каталог без токена → 200; buyer JWT: `POST /api/cart/items/` → 200, `POST /api/orders/` без адреса → 400, с адресом → 201 (3080.00), отмена заказа → 200 (`new → cancelled`), второй заказ → 201 (1790.00); buyer POST статуса → 403; buyer `GET /api/employees/` → 403; аноним `GET /api/employees/` → 401; superuser → 200 (13); manager видит все заказы, подтверждает второй заказ → 200 (`new → confirmed`), недопустимый переход `confirmed → new` → 400; refresh-токен выдаёт новый access-токен. В JWT: `user_id`, `token_type=access`, срок access 15 минут.
-- Письма после ручных/API-проверок видны в Mailpit (SMTP `mailpit:1025`), `MAILERS` использует SMTP-бэкенд, `DEFAULT_FROM_EMAIL = Магазин <shop@example.com>`.
-
-## Счётчик промокода при отмене заказа
-
-`used_count` намеренно **не уменьшается** при отмене: лимит считает факты оформления заказов с промокодом, а не только успешно завершённые покупки. Иначе покупатель мог бы обходить `max_uses`, оформляя и отменяя заказы, а также появилась бы гонка/необходимость сложного пересчёта. Это осознанный консервативный выбор для учебной версии. С точки зрения бизнеса он не всегда справедлив: если заказ отменён по вине магазина (нет товара, ошибка) или покупатель отменил его до подтверждения, клиент может ожидать возврата использования. Для реального сервиса нужно явно описать политику (например, возвращать использование только при отмене менеджером/по вине магазина или при отмене до подтверждения) и реализовать её отдельной операцией с аудитом, а не автоматическим уменьшением счётчика.
-
-## Git-flow
-
-- `main` не изменялся; `develop` — ветка по умолчанию и защищена (PR, approvals=0, запрет force push, только merge commits).
-- `feature/cart-orders` → [PR №1](https://github.com/kullerbiller23/corporate-is-lab6/pull/1) → `develop` merge-коммитом; ветка удалена.
-- `feature/orders-api` → [PR №2](https://github.com/kullerbiller23/corporate-is-lab6/pull/2) → `develop` merge-коммитом; ветка удалена. В описании PR №2 явно указано изменение поведения API: анонимам теперь 401 вместо 403, `/api/employees/` требует право `view_employee` (закрыт для покупателей `StrictDjangoModelPermissions`).
-- Работа по-прежнему идёт через `ruff`/`pre-commit`; форматирование и миграции следуют правилам лабораторной №4.
-
-## Production-подобный стенд (лабораторная №7)
-
-### Образ и сервисы
-
-- `Dockerfile` содержит stages `base`, `dev`, `builder`, `prod`:
-  - `dev` — `requirements/dev.txt`, runserver, bind mount, как в lab4–6;
-  - `builder` — создаёт `/opt/venv` и ставит только `requirements/base.txt`;
-  - `prod` — копирует venv из builder, код от `app:app`, `DJANGO_SETTINGS_MODULE=config.settings.prod`, `ENTRYPOINT /app/docker/entrypoint.sh`, `CMD gunicorn config.wsgi:application -c docker/gunicorn.conf.py`. В образе нет `debug_toolbar`.
-- `docker/gunicorn.conf.py`: bind `0.0.0.0:8000`, 3 воркера (`GUNICORN_WORKERS`), timeout 30, access/error log в stdout/stderr.
-- `docker/entrypoint.sh` (LF, исполняемый): `collectstatic --noinput`, затем `exec "$@"`.
-- `docker-compose.prod.yml` (`name: shop-prod`) — сеть сервисов:
-  - `db` — PostgreSQL 16, healthcheck `pg_isready`, volumes `pgdata`, БЕЗ портов на хосте;
-  - `migrate` — тот же prod-образ, `entrypoint: []`, `python manage.py migrate --noinput`, `restart: "no"`, ждёт `db: service_healthy`;
-  - `web` — gunicorn, ждёт `migrate: service_completed_successfully`, healthcheck через `http://localhost:8000/healthz/`, volumes `static_data` и `media_data`;
-  - `nginx` — `nginx:1.29-alpine`, порты 80/443, ждёт `web: service_healthy`, отдаёт `/static/` и `/media/` из volumes, проксирует остальное на `web:8000`;
-  - `mailpit` — интерфейс на `127.0.0.1:8026`.
-- Nginx: HTTP 301 → HTTPS, TLS с самоподписанным сертификатом, HTTP/2, gzip, `client_max_body_size 10m`, `X-Forwarded-Proto https`.
-- `config/health.py`: `/healthz/` выполняет `SELECT 1` и возвращает JSON `{"status": "ok", "version": __version__}`; `SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]` пропускает healthcheck без HTTPS-редиректа.
-- `config/__init__.py` хранит `__version__`: до релиза 0.9.0, в релизе 1.0.0, после hotfix — 1.0.1.
-
-### `.env.prod` (не коммитится)
-
-Создать `.env.prod` из `.env.prod.example`, заменить `change-me`, сгенерировать отдельные секреты:
-
-```powershell
-Copy-Item .env.prod.example .env.prod
-python -c "import secrets; print(secrets.token_urlsafe(50))"
-```
-
-| Переменная | Назначение |
-|---|---|
-| `APP_VERSION` | тег образа `shop-web:<APP_VERSION>`; им управляется версия стенда |
-| `SECRET_KEY` | ключ Django для стенда (не равен ключу dev) |
-| `ALLOWED_HOSTS` | `localhost` |
-| `CSRF_TRUSTED_ORIGINS` | `https://localhost` |
-| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | база `shop` и пароль стенда |
-| `GUNICORN_WORKERS` | число рабочих процессов gunicorn |
-| `LOG_LEVEL` | уровень логов приложений |
-
-`.env.prod`, `nginx/certs/` и `backups/` — в `.gitignore` и `.dockerignore`. `.env.prod.example` (без секретов) — в репозитории.
-
-### Сертификат и запуск
-
-Сертификат для `localhost` (Git Bash):
-
-```bash
-mkdir -p nginx/certs
-openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
-  -keyout nginx/certs/localhost.key -out nginx/certs/localhost.crt \
-  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
-```
-
-На Windows путь `/CN=localhost` может преобразоваться MSYS; тогда используйте `MSYS_NO_PATHCONV=1` или `-subj "//CN=localhost"`.
-
-Поднять стенд одной командой (нужны свободные порты 80 и 443):
-
-```powershell
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
-docker compose -f docker-compose.prod.yml --env-file .env.prod ps -a
-```
-
-Порядок запуска: `db` (healthy) → `migrate` (Exited 0) → `web` (healthy) → `nginx`; отдельно `mailpit`. После первого запуска наполнить отдельную базу стенда:
-
-```powershell
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec web python manage.py seed_catalog --images
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec web python manage.py setup_groups
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec web python manage.py createsuperuser
-```
-
-Адреса:
-
-- <https://localhost/> — магазин по HTTPS (самоподписанный сертификат: в браузере принять риск);
-- <https://localhost/admin/> — admin;
-- <https://localhost/healthz/> — статус и версия;
-- <http://localhost:8026/> — Mailpit стенда;
-- <http://localhost/> — 301 на HTTPS.
-
-Браузер может помнить HSTS для localhost из-за `Strict-Transport-Security: max-age=60` и минуту открывать dev `http://localhost:8000` по HTTPS; для разработки используйте `http://127.0.0.1:8000`.
-
-### Повседневные команды управления стендом
-
-```powershell
-# пересобрать/поднять выбранную версию
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
-# переключить версию без сборки (образ уже есть)
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-build
-# остановить, сохранив данные
-docker compose -f docker-compose.prod.yml --env-file .env.prod down
-# ЛОГИ
-docker compose -f docker-compose.prod.yml --env-file .env.prod logs -f web
-# проверка
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T web python manage.py check --deploy
-# тесты
-docker compose exec web python manage.py test --settings=config.settings.test
-```
-
-### Проверка стенда (выполнено)
-
-- `curl.exe -I http://localhost/` → `HTTP 301`, `Location: https://localhost/`, сервер `nginx/1.29.8`.
-- `curl.exe -sk https://localhost/healthz/` → `{"status": "ok", "version": "0.9.0"}` (до релиза); HTTPS-ответ главной содержит `Strict-Transport-Security: max-age=60; includeSubDomains; preload`, `X-Frame-Options: DENY`.
-- `https://localhost/static/admin/css/base.css` → 200 `text/css`, `Expires`/`Cache-Control` от nginx; картинка `/media/products/2026/12/kt-001.png` → 200 `image/png` (nginx).
-- `manage.py check --deploy` в prod-контейнере → `System check identified no issues (0 silenced).`
-- `docker compose ... exec web python -c "import debug_toolbar"` → `ModuleNotFoundError` (dev-зависимостей нет), `id` → `uid=1000(app)`.
-- `docker images shop-web` → `shop-web:0.9.0` (315 MB).
-- Реальная HTTPS-покупка через nginx с включённым CSRF: регистрация `buyer_prod`, добавление KT-001, checkout курьером с адресом → создан заказ №1; письмо появилось в Mailpit стенда (0→1); поддельный `Origin: https://evil.example` → 403.
-
-### Резервное копирование и восстановление
-
-```powershell
-mkdir backups
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/shop.dump'
-docker compose -f docker-compose.prod.yml --env-file .env.prod cp db:/tmp/shop.dump backups/shop-1.0.1.dump
-```
-
-Проверка восстановления (на копии стенда):
-
-```powershell
-# имитация аварии: удалить заказы
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM orders_orderstatuslog; DELETE FROM orders_orderitem; DELETE FROM orders_order;"'
-# восстановление
-docker compose -f docker-compose.prod.yml --env-file .env.prod cp backups/shop-1.0.1.dump db:/tmp/restore.dump
-docker compose -f docker-compose.prod.yml --env-file .env.prod exec db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists /tmp/restore.dump'
-```
-
-`backups/` не коммитится и не попадает в образ. Копию проверяли полным циклом: удалили заказы → `pg_restore` → заказы и история вернулись.
-
-### Релиз 1.0.0
-
-- `release/1.0.0` создана от `develop`; в ней `__version__ = "1.0.0"` и `CHANGELOG.md` (раздел `1.0.0` — 2026-12-19).
-- PR `release/1.0.0 → main` влит merge-коммитом; на коммит слияния в `main` поставлен аннотированный тег `v1.0.0`; ветка релиза влита обратно в `develop` PR merge-коммитом и удалена.
-- Стенд разворачивался из проверенного тега `v1.0.0`: `git checkout v1.0.0`, `APP_VERSION=1.0.0` в `.env.prod`, `docker compose ... up -d --build`; `/healthz/` → `{"status": "ok", "version": "1.0.0"}`. Данные стенда сохранились.
-
-### Hotfix 1.0.1
-
-- Ветка `hotfix/1.0.1` создана от `main` (не от `develop`), чтобы исправление попало в работающую версию без незавершённых изменений.
-- `orders/validators.py::normalize_phone()` приводит российские номера к `+7XXXXXXXXXX`: `+7 913 123-45-67`, `8 (913) 123-45-67`, `89131234567`, `9131234567` → `+79131234567`; короткие/иностранные/нечисловые значения → `ValidationError`.
-- `CheckoutForm.clean_phone()` использует валидатор (ошибка под полем формы); `CheckoutSerializer.validate_phone()` переводит Django `ValidationError` в DRF `ValidationError` (ответ 400 с ошибкой у поля `phone`). Это единое правило для HTML-формы и API.
-- `orders/tests/test_validators.py`: 2 теста (`SimpleTestCase`, `subTest`); API-тесты обновлены: телефон `8 (913) 000-00-00`, после заказа проверяется сохранённый `+79130000000`. После lab8 всего 34 теста, после lab9 — 41.
-- `config/__init__.py` → `__version__ = "1.0.1"`; в `CHANGELOG.md` сверху добавлен раздел `[1.0.1] — 2026-12-19` с описанием исправления.
-- Коммиты: `fix(orders): normalize customer phone number` и `chore(release): 1.0.1`. PR `hotfix/1.0.1 → main` влит merge-коммитом, на коммит слияния поставлен аннотированный тег `v1.0.1`; затем hotfix влит в `develop` merge-коммитом (отдельный PR) и ветка удалена.
-- Стенд обновлён тегом `v1.0.1` (`APP_VERSION=1.0.1`, `up -d --build`): `/healthz/` → 1.0.1; новый заказ через HTTPS с телефоном `8 (913) 555-12-34` сохранён как `+79135551234`, некорректный номер отклоняется.
-
-### Откат и резервное копирование (проверено)
-
-- Откат версии: в `.env.prod` выставить `APP_VERSION=1.0.0`, выполнить `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-build`; через несколько секунд `/healthz/` → `1.0.0`. Затем вернуть `APP_VERSION=1.0.1` и снова `up -d --no-build` → `1.0.1`. Образы `shop-web:1.0.0` и `shop-web:1.0.1` остаются локально, поэтому сборка не нужна. Откат кода без отката несовместимой схемы БД сломал бы приложение: миграции в hotfix не менялись, поэтому он безопасен.
-- Резервная копия: `pg_dump -Fc` внутри контейнера `db`, копия через `docker compose cp` в `backups/shop-1.0.1.dump` (вне Git/образа). Проверка: удалили строки `orders_orderstatuslog`, `orders_orderitem`, `orders_order` → заказов 0 → `pg_restore --clean --if-exists` → заказы и история вернулись. Файлы `backups/` и `nginx/certs/` игнорируются Git и Docker.
-
-### Git-flow лабораторной №7
-
-- `feature/prod-stack` → PR №1 в `develop` (merge commit `3c0d9cf`) → ветка удалена.
-- `release/1.0.0` → PR №2 в `main` (merge commit `3e191da`), аннотированный тег `v1.0.0`; обратный PR №3 `release/1.0.0 → develop` (merge commit `360f1c2`), ветка удалена.
-- `hotfix/1.0.1` → PR в `main` (merge commit), тег `v1.0.1`; PR обратно в `develop` (merge commit), ветка удалена.
-- В `git log --oneline --graph --all` видны слияния feature-, release- и hotfix-веток; `main` содержит релизы 1.0.0 и 1.0.1, `develop` — их обратные слияния.
-
-## Лабораторная №8 — React + TypeScript витрина
-
-База: `develop` лабораторной №7 (v1.0.1, hotfix телефона). Контрольная точка №1 из части 8 lab7 (релиз 1.1.0) не выполнялась.
-
-### OpenAPI и схема
-
-- В `requirements/base.txt` добавлен `drf-spectacular==0.30.0`; в `INSTALLED_APPS` — `drf_spectacular`, в `REST_FRAMEWORK` — `DEFAULT_SCHEMA_CLASS: drf_spectacular.openapi.AutoSchema`.
-- `SPECTACULAR_SETTINGS`: `TITLE: "Магазин: REST API"`, `VERSION: "1.2.0"`, `SERVE_INCLUDE_SCHEMA: False`, `COMPONENT_SPLIT_REQUEST: True` (отдельные `Product` и `ProductRequest`).
-- `config/urls.py`: `/api/schema/` (YAML) и `/api/docs/` (Swagger UI); проверено: оба адреса отвечают 200, Swagger показывает параметры `ProductFilter`.
-- Исправлены неточности схемы:
-  1. `Product.in_stock -> bool`, `Product.discount_percent -> int`, `ProductSerializer.get_rating(...) -> float | None` — вместо строк;
-  2. `CategorySerializer.parent = SlugRelatedField(..., allow_null=True)` — корневая категория действительно `parent: null`;
-  3. `@extend_schema` на `ProductViewSet.reviews`: GET `responses=ReviewSerializer(many=True)`, POST `request=ReviewSerializer, responses={201: ReviewSerializer}`, `@action(..., pagination_class=None)` — массив отзывов, не товар и не пагинированный объект.
-- `python manage.py spectacular --validate --file /tmp/schema.yml`: предупреждений/ошибок по **catalog** нет. Оставшиеся 5 warnings и 15 errors относятся к `cart`/`orders` и запланированы к исправлению в lab9 (по методичке).
-- **Самостоятельное задание 1 (подсказка при опечатке):** `GET /api/catalog/suggest/?q=…` — `SuggestAPIView`, `SuggestionSerializer` с `suggestion: string | null`, `slug: string | null`. Использует `Product.objects.active().similar_to(q).first()`, описан в OpenAPI и типах. На dev: `q=канбон` → `{"suggestion":"Книга «Канбан»","slug":"bk-007"}`. Добавлены 2 Django API-теста (нашлась подсказка / null без совпадений), всего backend-тестов 34.
-- После изменения схемы `npm run api:types` заново сгенерировал `frontend/src/api/schema.d.ts` (≈1300 строк); файл коммитится.
-
-### Фронтенд
-
-- `frontend/` создан `create-vite` с шаблоном `react-ts`; удалены демо-файлы. Node 24 LTS в Docker-образе `node:24-slim`; на хосте Node 26.14, npm 11.21 (совместим).
-- В `docker-compose.yml` добавлен сервис `frontend` (перед `mailpit`): `node:24-slim`, `npm ci && npm run dev -- --host 0.0.0.0`, порт `${FRONTEND_HOST_PORT:-5173}:5173`, `VITE_PROXY_TARGET: http://web:8000`, volume `frontend_node_modules`; в `.env.example` — `FRONTEND_HOST_PORT=5173`, в `.dockerignore` — `frontend/`.
-- `vite.config.ts`: прокси `/api` и `/media` на `process.env.VITE_PROXY_TARGET ?? http://127.0.0.1:8000` с `changeOrigin: false`; поэтому Django видит `Host: localhost:5173`. Проверено `curl http://localhost:5173/api/catalog/products/?page=1` → 20 results, `next` ведёт на `http://localhost:5173/...`.
-- `package.json`: `dev`, `build`, `lint` (oxlint), `typecheck`, `test`, `test:watch`, `preview`, `api:types` (`npx --yes openapi-typescript@7.13.0 http://localhost:8000/api/schema/ -o src/api/schema.d.ts`). `openapi-typescript` не ставлю в dependencies: он требует TypeScript 5, а здесь 7.
-- `src/api/client.ts` — `openapi-fetch` клиент с `baseUrl: window.location.origin`, динамическим `fetch`, `ApiError` и `toApiError`; экспорт типов `Category`, `Product`, `ProductPage`, `Review` из сгенерированной схемы.
-- `src/api/queries.ts` — `categoriesQuery` (staleTime 10 минут), `productsQuery` (placeholderData `keepPreviousData`, `queryKey ['products','list',query]`), `productQuery`, `reviewsQuery`, `suggestionQuery`; все через `api.GET`, проверяют `error` и передают `signal`.
-- `src/lib/catalogParams.ts` — валидирует `q`, `category`, `price_min`, `price_max`, `in_stock`, `on_sale`, `ordering` (белый список), `page` (целое >1); `src/lib/format.ts` — `Intl.NumberFormat`/RUB; `src/lib/categoryTree.ts` — плоский список с `parent` → дерево.
-- `src/router.tsx` — `createBrowserRouter`: `RootLayout` с `ErrorBoundary: RouteError`, `HydrateFallback`, loader каталога/корня через `prefetchQuery` (`categoriesQuery`, `productsQuery`), loader товара через `ensureQueryData(productQuery(slug))`, `RouteError` (404 товара → «Не найдено»), `NotFoundPage` для `*`, вложенные маршруты. `main.tsx` — `QueryClientProvider` + `RouterProvider` + `ReactQueryDevtools`.
-- Компоненты: `CategoryNav` (дерево категорий), `Filters` (управляет URL), `ProductCard` (наведение/фокус → `prefetchQuery(productQuery)`), `Pagination`, `ProductGridSkeleton`, `RootLayout`, `RouteError`, `NotFoundPage`, `ProductPage` (suspense, отзывы), `Reviews`, `Breadcrumbs`.
-- Состояние в адресе: `/?category=books`, `?ordering=-price`; смена сортировки удаляет `page`. Запросы через прокси проверены: всего 30 товаров (20 на странице, `next` с localhost:5173), «Книги» — 8, поиск `q=канбан` — 1 товар, `ordering=-price` первым отдаёт MacBook Air (119990.00), `q=канбон` — 0 и suggestion.
-- На момент lab8: `npm run typecheck` / `npm run lint` / `npm run build` — без ошибок (171 modules); `vitest` — 11 тестов. После lab9 — 29 модульных тестов и 3 E2E (см. ниже).
-
-### Самостоятельные задания (часть 10)
-
-1. **Подсказка при опечатке** — API `/api/catalog/suggest/` + `suggestionQuery`; `CatalogPage` при `results.length === 0` и наличии `q` делает запрос и показывает ссылку «Возможно, вы искали: …». API-тесты и тест компонента с MSW добавлены.
-2. **Хлебные крошки** — `src/components/Breadcrumbs.tsx`: из `categoriesQuery` (уже в кэше) строит цепочку `parent` до корня, показывает `Главная → …категории… → товар`; `ProductPage` заменил одиночную ссылку на категорию. Тест в `Breadcrumbs.test.tsx`.
-3. **Общий debounce текстовых фильтров** — `Filters.tsx`: `values` для `q`, `price_min`, `price_max`, `scheduleUpdate` с единым таймером 300 мс для каждого поля и очисткой таймеров при unmount. Тест в `CatalogPage.test.tsx` (три `fireEvent.change` → нет запроса через 150 мс → ровно один запрос через суммарно 300+ мс, `price_min=1000` в URL).
-
-### Ревью кода ассистента (часть 9)
-
-- `frontend/CODE_REVIEW.md`: разбор **14 проблем** исходного компонента (react-router-dom, any, useEffect без кэша/отмены, абсолютный URL, незакодированная категория, нет проверки `response.ok`, пагинация `results`, пустые deps, гонка, строки вместо Decimal, `key={i}`, id вместо slug, `<li>` для итога и т.д.).
-- Исправленный компонент — `frontend/src/components/ProductList.tsx` (**26 строк**): типизированный проп, `useQuery(productsQuery({ category }))`, состояния загрузки/ошибки/`refetch`, ссылки `/products/${product.slug}`, `key={product.id}`, `formatPrice`, сумма в целых копейках и вне списка. API отдаёт только страницу, поэтому подпись «Итого по странице»; бизнес-итог заказа считает сервер.
-- `ProductList.test.tsx` с MSW проверяет категорию в запросе, отрисовку товаров, slug-ссылки и сумму 1290.00 + 1190.00 = 2480 ₽.
-
-### Проверки
-
-```powershell
-docker compose exec web python manage.py test --settings=config.settings.test
-docker compose exec web coverage run manage.py test --settings=config.settings.test
-docker compose exec web coverage report --fail-under=80
-docker compose exec web python manage.py spectacular --validate --file /tmp/schema.yml
 docker compose exec web python manage.py makemigrations --check --dry-run
-npm --prefix frontend run typecheck
-npm --prefix frontend run lint
-npm --prefix frontend test
-npm --prefix frontend run build
-```
-
-- На момент lab8: backend — **34 теста OK**, coverage **87%**; makemigrations — No changes detected; `manage.py check` — no issues; frontend — 11 тестов.
-- В `.pre-commit-config.yaml` добавлены локальные хуки `frontend-lint` (`npm --prefix frontend run lint`) и `frontend-typecheck` (`npm --prefix frontend run typecheck`); для тестов они не блокируют, но запускаются отдельно командой `npm test`.
-- AGENTS.md в корне описывает стек и правила для ИИ-ассистентов; в `README` и `frontend/README.md` описаны запуск, API, тесты и самостоятельные задания.
-
-## Лабораторная №9 — JWT-вход, корзина, заказы и менеджер в React
-
-База: `develop` lab8 `d913d7b`; репозиторий lab9 перенесён с dev-базой lab8.
-
-Демо-пользователи dev-базы: `buyer` / `buyer12345` (создан) и `manager` / `manager12345` (is_staff, группа «Менеджеры магазина», связан с сотрудником); `admin`/`buyer_lab5` остались.
-
-### API для SPA (backend)
-
-- `accounts/api.py`: `POST /api/auth/register/` (RegisterSerializer + `validate_password` django, `create_user`), `GET /api/auth/me/` → `id, username, email, first_name, last_name, is_manager`; `is_manager` вычисляется по праву `orders.change_order`, а не по имени группы; оба адреса подключены в `config/urls.py`; регистрация `AllowAny`, `me` требует вход.
-- `cart/api.py` переписан на `GenericAPIView` + `extend_schema`: в позиции корзины добавлены `slug`, `image`, `stock`; `POST /api/cart/merge/` переносит гостевые `items: [{product, quantity}]` в корзину пользователя через `add_to_cart` в транзакции, скрывает неактивные товары и ограничивает остатком. `GET /api/cart/`, POST items, PATCH/DELETE items — с явной схемой ответов.
-- `orders/serializers.py`: `promo_code` allow_null; новые `allowed_transitions` (только менеджеру, `@extend_schema_field` с ChoiceField по `Order.Status.choices`) и `can_cancel` (владелец + `can_be_cancelled_by_customer`); `CheckoutSerializer.Meta.extra_kwargs = {"delivery_method": {"required": True}}` — устранена ошибка 500 при отсутствии способа получения.
-- `orders/api.py`: фильтр заказов по `status`, `swagger_fake_view` защищает `get_queryset` при генерации схемы; создание заказа отвечает через `self.get_serializer` (с request-контекстом), отмена покупателем и смена статуса менеджером `IsOrderManager`, `allowed_transitions`/`can_cancel` работают по правам.
-- `orders/services.py::change_status`: отмена заказа без непустого комментария запрещена (`OrderError` → 400) — проверка на сервере; покупательская отмена подставляет «Отменён покупателем».
-- `SPECTACULAR_SETTINGS.ENUM_NAME_OVERRIDES`: `OrderStatusEnum`; `spectacular --validate --fail-on-warn --file /tmp/schema.yml` завершается кодом 0 без вывода; `orders/tests/test_spa_api.py` включает контрактный тест через `call_command("spectacular", "--validate", "--fail-on-warn")`.
-- `orders/tests/test_spa_api.py`: тесты регистрации (слабый пароль 400 → 201 и вход), me/is_manager, merge (2+2 при остатке 3 → 3, slug; скрытый пропущен), checkout без delivery_method → 400, allowed_transitions/can_cancel, отмена менеджером без комментария → 400 и с комментарием → 200. Всего **41 backend-тест**, coverage **88%** (1148 statements, 138 missed).
-- После изменений `npm run api:types` обновил `frontend/src/api/schema.d.ts` (Me, Cart, CartItem, Order, OrderStatusEnum, CheckoutRequest, ReviewRequest и др.).
-
-### Фронтенд: токены, сессия, корзина, маршруты
-
-- Установлены `react-hook-form`, `zod`, `@hookform/resolvers`, dev `@playwright/test`; Playwright Chromium установлен (`npx playwright install chromium`).
-- `src/auth/tokens.ts`: access/refresh в `localStorage` (`shop-access`, `shop-refresh`), `save/clear/access/refresh`.
-- `src/api/client.ts`: `openapi-fetch` с auth-middleware; access подставляется в `Authorization`; на 401 сохраняется копия `Request` до отправки (клон нужен для повтора тела), одно общее обновление `refreshAccessToken()` через общий Promise; после успеха исходный запрос повторяется с новым токеном; при неуспехе токены очищаются, `onSessionExpired` сбрасывает me/cart/orders и повтор исполняется без заголовка (открытый каталог сможет ответить). `toApiError` раскладывает `detail`, словари полей DRF и массивы строк в `ApiError(message, fields)`.
-- `src/auth/session.ts`: `meQuery` (staleTime Infinity, отсутствие токенов → null, 401 → null), `login()` сохраняет токены, переносит `guestCart` через `/api/cart/merge/` и чистит localStorage-корзину; `register()`, `logout()`; `requireUser(request)` в loader делает redirect на `/login?next=<pathname+search>`; `requireManager` даёт 403 `data()` для покупателя. `setSessionExpiredHandler` сбрасывает пользовательские кэши.
-- `src/cart/guestCart.ts`: `localStorage['shop-guest-cart']` + `useSyncExternalStore` (стабильный snapshot-кэш, подписки), `add/setQuantity/clear` с ограничением stock и снимком цены `total`; `useCart.ts` отдаёт единый интерфейс `items/count/total/add/setQuantity/isGuest/error` для гостя и пользователя; серверный `cartQuery`; при количестве >0 оптимистично обновляет кэш через `cancelQueries` → immutable `map/filter` → контекст `previous` → `onError` откат → `onSettled` invalidation; `quantity=0` удаляет строку.
-- `src/api/orders.ts`: `ordersQuery({page,status})` с `keepPreviousData`, `orderQuery(id)`. `src/lib/statuses.ts` — `Record<OrderStatus,string>` подписей и переходов; `formatDate` добавлен в `format.ts`.
-- `src/router.tsx`: корневой loader ждёт `meQuery` (шапка сразу знает пользователя); `/checkout`, `/orders`, `/orders/:orderId` — `requireUser`; `/manager/orders` — `requireManager` + `lazy`-импорт `ManagerOrdersPage`; корневой `ErrorBoundary` и `RouteError` с ветками 404/403 («Нет доступа»); `HydrateFallback`; каталог/товар — как в lab8.
-- `RootLayout`: навигация «Корзина: N шт. на …», вход/регистрация или «Мои заказы», «Выйти», «Заказы магазина» только менеджеру; кнопка «Выйти» очищает токены/кэш и ведёт на `/`. `AddToCartButton` используется в `ProductCard` и `ProductPage` (гость/пользователь, остаток stock).
-
-### Формы и страницы
-
-- `LoginPage` / `RegisterPage`: React Hook Form + Zod (`zodResolver`), `applyServerErrors` раскладывает DRF-ошибки по полям, всё остальное → `errors.root`; `next` принимается только если начинается с `/` (защита от открытого redirect).
-- `CheckoutPage`: RHF + Zod (`checkoutSchema`), `useWatch` для способа доставки, поля получателя/телефона/email/адреса/промокода/комментария, `applyServerErrors` в поля и root, очистка карточки корзины после 201, переход на заказ со state justPlaced; `checkoutSchema` проверяет российские телефоны, e-mail, курьер→адрес. Тесты `checkoutSchema` — 7.
-- `CartPage`: гостевые/серверные позиции, `−/+` с aria-label и disabled при stock, итог, `cart.error` role=alert, подсказка о предварительных ценах, ссылка на checkout. `OrdersPage`: свои заказы, **номер страницы из `?page=`**, `keepPreviousData`, `Pagination` с `basePath="/orders"`; `OrderPage`: заказ + история + отмена по `can_cancel`, обновление detail и списка.
-- `ManagerOrdersPage`: фильтр статуса в адресе, страница из адреса + `keepPreviousData`, `Pagination` `basePath="/manager/orders"`, действия по `allowed_transitions`, на время запроса кнопки disabled.
-- **Самостоятельное задание 3:** вместо `window.prompt` — `ManagerActionDialog` (role=dialog, aria-modal, label «Комментарий», autoFocus в textarea, Escape закрывает, возврат фокуса на кнопку, ошибки в role=alert); для отмены комментарий обязателен на клиенте и сервере (API-тест выше). E2E проверяет автофокус, Escape и возврат фокуса.
-
-### Самостоятельные задания и ревью
-
-- **Пункт 1 — отзыв с формы:** `StarRating.tsx` (role=radiogroup, 5 кнопок role=radio, roving tabIndex, ArrowLeft/Right/Up/Down, Home/End, aria-checked, выбор мышью), `ReviewForm.tsx` на RHF + Zod: показывается только после `meQuery`; `POST /api/catalog/products/{slug}/reviews/` через typed client; DRF-ошибка-массив (`["Вы уже оставили отзыв…"]`) → `errors.root` над формой; после 201 сброс формы, сообщение «Спасибо за отзыв!», инвалидация `reviewsQuery(slug)` и `productQuery(slug)`. `Reviews.tsx` размещает форму над списком. Тесты `ReviewForm.test.tsx` с MSW: клавиатурный выбор 5★, отправка и success; ответ 400 списком показан над формой.
-- **Пункт 2 — пагинация заказов:** `Pagination` получил `basePath` (по умолчанию `/`); `OrdersPage` и `ManagerOrdersPage` читают `page` из URL, передают в `ordersQuery` с `keepPreviousData`, рендерят `Pagination` с `/orders` и `/manager/orders`; смена статуса сбрасывает `page`. Тесты `OrdersPage.test.tsx` и `Pagination.test.tsx`.
-- **Пункт 3 — модальное подтверждение:** см. `ManagerActionDialog`, `ManagerOrdersPage`, `test_manager_cancel_requires_comment`; тесты `ManagerActionDialog.test.tsx` (фокус, Escape, обязательный комментарий).
-- **Часть 8 — ревью хука:** `frontend/HOOK_REVIEW.md` — 11 проблем исходного `useSetQuantity` (URL без слеша → 500, fetch мимо typed client, неверный ключ токена, нет cancelQueries, мутация кэша, нет onError/отката, find без проверки, quantity 0, v4 invalidateQueries, onSuccess вместо onSettled, any); исправленный `frontend/src/cart/useSetQuantity.ts` использует `api.PATCH` с `/api/cart/items/{product_id}/`, типы `Cart`, `cancelQueries`, immutable `map/filter`, контекст `previous`, `onError`, `onSettled`.
-
-### Тесты и проверки lab9
-
-```powershell
 docker compose exec web python manage.py test --settings=config.settings.test
 docker compose exec web python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yml
+npm --prefix frontend ci
 npm --prefix frontend run typecheck
 npm --prefix frontend run lint
 npm --prefix frontend test
@@ -412,58 +223,23 @@ npm --prefix frontend run build
 npm --prefix frontend run e2e
 ```
 
-- Backend: **41 тест OK**, coverage **88%** (1148 statements, 138 missed); `spectacular --validate --fail-on-warn` — код 0 без вывода; `makemigrations --check --dry-run` — No changes detected.
-- Frontend: **29 модульных тестов OK**: 11 из lab8 + 12 новых тестов методички (checkoutSchema 7, client 2, session 3) + 6 к самостоятельным заданиям (ReviewForm 2, OrdersPage 1, Pagination 1, ManagerActionDialog 2). `typecheck`/`lint` без ошибок, production build успешен (Vite build: main JS 519.36 kB / gzip 160.56 kB; есть предупреждение о размере чанка >500 kB, не ошибка).
-- E2E Playwright Chromium: **3 passed** — (1) гость → корзина → login buyer → checkout с самовывозом → «Заказ оформлен. Спасибо!»; (2) manager → `/manager/orders?status=new` → модалка (фокус/escape/фокус возвращён) → подтверждение → фильтр confirmed; (3) buyer → `/manager/orders` → «Нет доступа».
-- Dev-данные для E2E: `buyer/buyer12345`, `manager/manager12345`; после E2E в dev-базе появились новые заказы, это ожидаемо (см. методичку).
-- Новые npm-зависимости: `react-hook-form`, `zod`, `@hookform/resolvers`, dev `@playwright/test`; браузер Chromium скачан Playwright. `frontend/tsconfig.node.json` включает `vitest.config.ts`, `playwright.config.ts`, `e2e`; `vitest.config.ts` исключает `e2e/**`; `.gitignore` игнорирует `test-results/`, `playwright-report/`.
+Фактические результаты на финальной версии:
 
-## Лабораторная №10 — React на прод-стенде, релиз 1.2.0
+- backend: **49 тестов OK**, coverage **86%** (`1280 statements, 175 missed`); `check` — no issues; `makemigrations --check` — No changes detected; `spectacular --validate --fail-on-warn` — exit 0, без вывода.
+- frontend: **31 тест OK** (12 файлов; есть тесты компонентов/форм/хуков, `Reviews.test.tsx`, `ReviewForm.test.tsx`, staff-модалка и пагинация), `typecheck` (strict) — 0 ошибок, `oxlint` — 0 warnings/errors, production build успешен.
+- Playwright: **4 passed** — указанные выше сценарии. На dev-базе после тестов могут появляться заказы/пользователи — это нормально.
+- Живой Chromium-чек: отзыв buyer → скрытие формы по `can_review=false`; manager одобрил отзыв → строка исчезла из очереди, отзыв появился на странице товара; manager создал товар с загрузкой файла, увидел preview, отредактировал остаток; все ключевые страницы на 360 px без горизонтального overflow, console errors = 0, HTTP 4xx/5xx = 0.
+- `frontend/BUILD_ANALYSIS.md`: замеры до/после, три крупнейших модуля main-чанка (React DOM, React Router core — лениво грузить нельзя) и какие модули уже вынесены.
+- `frontend/PROD_CONFIG_REVIEW.md` — 13 проблем неправильной prod-конфигурации из lab10; `frontend/HOOK_REVIEW.md` — 11 проблем плохого хука из lab9; `frontend/CODE_REVIEW.md` — 14 проблем компонента из lab8.
+- `AGENTS.md` — правила проекта для ИИ-ассистентов.
 
-База: `develop` lab9 `356b9e0` (перенесён в lab10 как baseline). Прод-стенд lab10 использует локальные `.env.prod`, `nginx/certs/` и volume `shop-prod_*` из лабораторной №7.
+### Что смотреть при защите
 
-### Разбиение кода
-
-- `src/router.tsx`: `LoginPage`, `RegisterPage`, `CheckoutPage`, `OrdersPage`, `OrderPage` загружаются через `lazy: () => page(import(...))`; `ManagerOrdersPage` остался ленивым; `CatalogPage`, `ProductPage`, `CartPage`, `RootLayout` — в основном файле. `ReviewForm` (самостоятельное задание lab9) дополнительно переведён на `React.lazy` + `Suspense` и показывается только после `meQuery`, иначе React Hook Form и Zod оставались бы в основном чанке.
-- `npm run build`: основной `assets/index-*.js` уменьшился с **519.36 kB** (gzip 160.56) до **380.73 kB** (gzip 119.48), −138.63 kB / −26.7%. React Hook Form + Zod вынесены в общий lazy-чанк `serverErrors-*.js` 127.93 kB (gzip 38.68), `ReviewForm-*.js` 2.41 kB, остальные страницы — 1.07–3.81 kB. Полные до/после и три наибольших модуля — в `frontend/BUILD_ANALYSIS.md`.
-- `vite.config.ts`: `rollup-plugin-visualizer` подключается **только** при `ANALYZE=1`, пишет `dist/stats.html` и `dist/stats.json`; обычная сборка отчётов не создаёт. По `stats.json` крупнейшие модули основного чанка — `react-dom-client.production.js` (529 350 rendered), `react-router/.../router.js` (106 281), `react-router/.../utils.js` (20 810); это ядро, его нельзя грузить лениво. Практические кандидаты — уже вынесенные формы/страницы.
-- В подвале `RootLayout`: `Версия {import.meta.env.VITE_APP_VERSION ?? 'dev'}`; в dev — `dev`, в собранном образе — переданный `ARG APP_VERSION` (`1.2.0-rc`, в релизе `1.2.0`).
-
-### Образ фронтенда и nginx
-
-- `frontend/Dockerfile`: `node:24-slim AS build` → `npm ci` → `ARG APP_VERSION=dev`/`ENV VITE_APP_VERSION` → `npm run build`; `nginx:1.29-alpine AS prod` → `COPY nginx/default.conf` и `COPY --from=build /app/dist`.
-- `frontend/Dockerfile.dockerignore` (отдельный от корневого): `*`, затем `!frontend/`, `!nginx/default.conf`; исключены `node_modules`, `dist`, Playwright-отчёты, `.env*`.
-- `nginx/default.conf`: 80→443 редирект; TLS 443; `location ~ ^/(api|admin|healthz)/` → `upstream django` с `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`; `/static/`, `/media/` — с volume; `/assets/` — `add_header Cache-Control "public, max-age=31536000, immutable"` + `try_files $uri =404`; `location /` — `try_files $uri /index.html`, `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, CSP `default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none' always`. Заголовки заданы только для SPA, не для проксируемых ответов Django.
-- `docker-compose.prod.yml`: nginx теперь `image: shop-nginx:${APP_VERSION}` + `build` из `frontend/Dockerfile` с `args: APP_VERSION`, конфиг больше не монтируется (внутри образа); сертификаты по-прежнему read-only. Добавлен **healthcheck nginx**: `curl -fsSk https://localhost/healthz/ >/dev/null` (interval 10s, timeout 5s, retries 5, start_period 10s). Добавлен one-shot сервис **`smoke`** на том же образе: `curl -fsSk -H "Host: localhost" https://nginx/healthz/`, `depends_on: nginx: condition: service_healthy`; он завершился `Exited (0)`, значит сайт через nginx действительно отвечает до старта потребителей.
-- После сборки: `shop-nginx:1.2.0-rc` = 93.4 MB, `shop-web:1.2.0-rc` = 325 MB (размеры этого окружения).
-
-### Zod и CSP
-
-- `src/lib/zod.ts`: `z.config({ jitless: true })`; на него переведены `LoginPage.tsx`, `RegisterPage.tsx`, `checkoutSchema.ts` и также `ReviewForm.tsx` (иначе форма отзыва могла бы включить JIT в основном/раннем чанке). Настройка находится отдельно от `main.tsx`, чтобы Zod не попал в основной файл.
-- В реальном Chromium на стенде: `/` → подвал `Версия 1.2.0-rc`; пустой submit `/login` показывает Zod-ошибки «Введите имя пользователя»/«Введите пароль», `/register` — ошибки длины/e-mail; **console errors = 0**, CSP-сообщений нет. CSP не ослаблялась `unsafe-eval`.
-
-### Проверки стенда (1.2.0-rc)
-
-- `https://localhost/healthz/` → `{"status": "ok", "version": "1.0.1"}` до релиза (-healthz показывает версию backend из `config/__init__.py`; в подвале уже версия образа 1.2.0-rc).
-- `GET https://localhost/products/bk-001` → **200 text/html**, `Cache-Control: no-cache`, CSP, `X-Frame-Options: DENY`, `Referrer-Policy`, `X-Content-Type-Options`.
-- Имя основного файла из HTML — `/assets/index-iMyp6nK2.js`; ответ **200 application/javascript**, ровно один заголовок `Cache-Control: public, max-age=31536000, immutable`.
-- `GET /assets/nope.js` → **404** (а не `index.html`); `/api/catalog/products/?page=1` → JSON с `count:30` и абсолютными `next` на `https://localhost/...`; `/admin/` → **302** на вход; `/media/...` отдаётся nginx.
-- До релиза созданы/проверены demo-пользователи prod-БД: `buyer/buyer12345`, `manager/manager12345` (is_staff, группа «Менеджеры магазина»); товары и заказы из lab7 сохранены.
-- **3 E2E Playwright на https://localhost прошли**: гость→корзина→вход→checkout; manager→модалка (autofocus/Escape/fallback)→подтверждение→фильтр; buyer→«Нет доступа».
-
-### Самостоятельные задания и ревью
-
-1. **Визуализация сборки:** `rollup-plugin-visualizer` только при `ANALYZE=1`; `dist/stats.html`/`stats.json`; замеры до/после и три наибольших модуля основного файла — в `frontend/BUILD_ANALYSIS.md`; крупнейшие модули — ядро React/React Router (лениво грузить нельзя), формы уже вынесены.
-2. **Предзагрузка ленивых страниц:** `onMouseEnter` и `onFocus` на ссылке «Войти» в `RootLayout` вызывают `import('../auth/LoginPage')`; на ссылке «Оформить заказ» в `CartPage` — `import('../orders/CheckoutPage')`. Vite делает те же чанки, что и lazy-маршруты, поэтому переход после наведения использует уже загруженный модуль.
-3. **Healthcheck сайта:** healthcheck nginx и зависимый сервис `smoke` (см. выше); в `docker compose ps -a`: nginx — `healthy`, smoke — `Exited (0)`, а `web`/`db`/`mailpit` остаются здоровыми.
-4. **Локальные отчёты не коммитятся:** `dist/` и Playwright-артефакты в `.gitignore`; временный `.env.prod`, сертификаты и `backups/` не попали в Git.
-
-Часть 10: разбор конфигурации ассистента — 13 проблем в `frontend/PROD_CONFIG_REVIEW.md` (одноэтапный образ на Node с исходниками, `npm install`, абсолютный VITE_API_URL, `vite preview`, нет `.dockerignore`; nginx `try_files ...=404`, `expires max` на index, CSP `unsafe-eval`, `add_header` на server, `/api` без слеша/со слешем в `proxy_pass`, нет forwarded-заголовков, нет HTTPS/static/media/admin).
-
-### Релиз 1.2.0, тег и откат
-
-- `release/1.2.0` создана от develop. Версия `1.2.0` установлена в `config/__init__.py`, `SPECTACULAR_SETTINGS["VERSION"]`, `frontend/package.json` и `frontend/package-lock.json` (root и `packages[""]`); в `CHANGELOG.md` добавлен раздел `[1.2.0] — 2026-12-19`.
-- PR #2 `release/1.2.0 → main` слит merge-коммитом `e81ed14`; на нём аннотированный тег **v1.2.0**. Обратный PR #3 `release/1.2.0 → develop` — merge-коммит `2b6ce60`, ветка удалена. PR #1 (feature/spa-prod) — merge-коммит `b276a99`.
-- Стенд поднят строго из тега: `git checkout v1.2.0`, `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build`. `/healthz/` → `{"status": "ok", "version": "1.2.0"}`, подвал в Chromium → `Версия 1.2.0`; 3 E2E прошли на этом образе; nginx healthy, smoke Exited (0).
-- Фактический предыдущий релиз — `v1.0.1` (тег на baseline-коммите lab9); релиза v1.1.0 в этой истории не было. Откат инфраструктуры вместе с кодом выполнен на v1.0.1: `git checkout v1.0.1`, затем `APP_VERSION=1.0.1 docker compose ... up -d --no-build --remove-orphans` (в PowerShell — через `$env:APP_VERSION='1.0.1'`). `/healthz/` → 1.0.1, в ответе главной снова HTML-витрина Django (нет `id="root"`), nginx снова внешний `nginx:1.29-alpine`. Возврат: `git checkout v1.2.0`, `docker compose ... up -d --no-build` — около 14 с, `/healthz/` → 1.2.0, SPA вернулась.
-- Проверка ошибки отката одной переменной на compose от 1.2.0: при `APP_VERSION=1.0.1` (аналог 1.1.0 из методички) Compose вернул код 1, `No such image: shop-nginx:1.0.1`; `web`/`migrate` остались Created на `shop-web:1.0.1`, `/healthz/` отвечал 504 (старый nginx при этом ещё отдавал index 200). Это сломанное промежуточное состояние; восстановлено `up -d --no-build` без override (healthz снова 1.2.0). Откатывать код и инфраструктуру нужно вместе — по тегу.
+1. `GET /api/auth/me/` анонимно → 401; buyer → `is_manager:false`; manager → `true`.
+2. `/api/staff/products/` buyer → 403; manager → 200.
+3. `GET /api/catalog/products/` → `can_review:false` анонимно; buyer на товаре без своего отзыва → `true`; после отправки отзыва → `false`, отзыв уходит в `/api/staff/reviews/`.
+4. `GET /api/catalog/products/nb-001/reviews/` → 5 отзывов, `count:7`, `next` на `page=2`; на фронте кнопка «Показать ещё» догружает оставшиеся без потери первых.
+5. `GET /api/staff/reviews/` manager → pending; approve/reject → очередь пустеет, публичный список/рейтинг меняются.
+6. `POST /api/orders/` с `price`/`total`/`status` клиента → сервер игнорирует (цена и сумма из БД).
+7. `/manager/reviews` и `/manager/products` в браузере: модерация, загрузка фото, preview, статусы.
+8. Разбиение кода: `npm run build` печатает отдельные `StaffProductFormPage-*.js`, `ReviewModerationPage-*.js`, `ReviewForm-*.js`, `serverErrors-*.js`; `npm run build` не создаёт stats, а `ANALYZE=1` — создаёт.

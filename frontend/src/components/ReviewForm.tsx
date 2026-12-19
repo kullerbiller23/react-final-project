@@ -1,11 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { z } from '../lib/zod'
 import { api, toApiError } from '../api/client'
 import { productQuery, reviewsQuery } from '../api/queries'
-import { meQuery } from '../auth/session'
 import { applyServerErrors } from '../lib/serverErrors'
 import StarRating from './StarRating'
 
@@ -16,7 +15,6 @@ const schema = z.object({
 type ReviewFormValues = z.infer<typeof schema>
 
 export default function ReviewForm({ slug }: { slug: string }) {
-  const { data: me } = useQuery(meQuery())
   const queryClient = useQueryClient()
   const [sent, setSent] = useState(false)
   const {
@@ -30,8 +28,6 @@ export default function ReviewForm({ slug }: { slug: string }) {
     resolver: zodResolver(schema),
     defaultValues: { rating: 0, text: '' },
   })
-
-  if (!me) return null
 
   async function onSubmit(values: ReviewFormValues) {
     setSent(false)
