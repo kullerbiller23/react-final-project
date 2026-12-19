@@ -24,7 +24,7 @@ export default function RootLayout() {
           </NavLink>
           {me ? (
             <>
-              {me.is_manager && <NavLink to="/manager/orders">Заказы магазина</NavLink>}
+              {me.is_manager && <NavLink to="/manager/orders">Рабочее место</NavLink>}
               <NavLink to="/orders" end>
                 Мои заказы
               </NavLink>

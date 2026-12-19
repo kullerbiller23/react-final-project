@@ -12,6 +12,10 @@ export type CartItem = components['schemas']['CartItem']
 export type Order = components['schemas']['Order']
 export type OrderStatus = components['schemas']['OrderStatusEnum']
 export type CheckoutRequest = components['schemas']['CheckoutRequest']
+export type StaffProduct = components['schemas']['StaffProduct']
+export type StaffProductRequest = components['schemas']['StaffProductRequest']
+export type StaffCategory = components['schemas']['StaffCategory']
+export type ModerationReview = components['schemas']['ModerationReview']
 
 export class ApiError extends Error {
   status: number

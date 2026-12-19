@@ -3,6 +3,7 @@ import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { z } from '../lib/zod'
 import { applyServerErrors } from '../lib/serverErrors'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { login } from './session'
 
 const schema = z.object({
@@ -12,6 +13,7 @@ const schema = z.object({
 type LoginForm = z.infer<typeof schema>
 
 export default function LoginPage() {
+  useDocumentTitle('Вход')
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const next = searchParams.get('next') ?? '/'

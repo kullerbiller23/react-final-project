@@ -5,11 +5,13 @@ import { Link, useNavigate } from 'react-router'
 import { api, toApiError } from '../api/client'
 import { meQuery } from '../auth/session'
 import { cartQuery, useCart } from '../cart/useCart'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatPrice } from '../lib/format'
 import { applyServerErrors } from '../lib/serverErrors'
 import { checkoutFields, checkoutSchema, type CheckoutForm } from './checkoutSchema'
 
 export default function CheckoutPage() {
+  useDocumentTitle('Оформление заказа')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const cart = useCart()

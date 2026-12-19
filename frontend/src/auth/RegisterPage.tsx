@@ -3,6 +3,7 @@ import { useForm } from 'react-hook-form'
 import { useNavigate, useSearchParams } from 'react-router'
 import { z } from '../lib/zod'
 import { applyServerErrors } from '../lib/serverErrors'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { register as registerUser } from './session'
 
 const schema = z
@@ -19,6 +20,7 @@ const schema = z
 type RegisterForm = z.infer<typeof schema>
 
 export default function RegisterPage() {
+  useDocumentTitle('Регистрация')
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const {

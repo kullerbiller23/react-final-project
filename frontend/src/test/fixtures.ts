@@ -22,6 +22,7 @@ export function makeProduct(overrides: Partial<Product> = {}): Product {
     image: null,
     rating: null,
     reviews_count: 0,
+    can_review: true,
     ...overrides,
   }
 }

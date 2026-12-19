@@ -5,11 +5,13 @@ import Filters from '../components/Filters'
 import Pagination from '../components/Pagination'
 import ProductCard from '../components/ProductCard'
 import ProductGridSkeleton from '../components/ProductGridSkeleton'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { parseCatalogParams } from '../lib/catalogParams'
 
 export default function CatalogPage() {
   const [searchParams] = useSearchParams()
   const query = parseCatalogParams(searchParams)
+  useDocumentTitle(query.q ? `Поиск: ${query.q}` : 'Каталог')
   const { data, isPending, isError, error, refetch, isPlaceholderData } = useQuery(
     productsQuery(query),
   )

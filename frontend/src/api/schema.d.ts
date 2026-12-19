@@ -365,6 +365,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/categories/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["staff_categories_list"];
+        put?: never;
+        post: operations["staff_categories_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/categories/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["staff_categories_retrieve"];
+        put: operations["staff_categories_update"];
+        post?: never;
+        delete: operations["staff_categories_destroy"];
+        options?: never;
+        head?: never;
+        patch: operations["staff_categories_partial_update"];
+        trace?: never;
+    };
+    "/api/staff/products/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["staff_products_list"];
+        put?: never;
+        post: operations["staff_products_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/products/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["staff_products_retrieve"];
+        put: operations["staff_products_update"];
+        post?: never;
+        delete: operations["staff_products_destroy"];
+        options?: never;
+        head?: never;
+        patch: operations["staff_products_partial_update"];
+        trace?: never;
+    };
+    "/api/staff/reviews/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["staff_reviews_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/reviews/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["staff_reviews_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/reviews/{id}/approve/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["staff_reviews_approve_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/reviews/{id}/reject/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["staff_reviews_reject_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -474,6 +602,23 @@ export interface components {
         };
         MergeRequest: {
             items: components["schemas"]["MergeLineRequest"][];
+        };
+        ModerationReview: {
+            readonly id: number;
+            /** Товар */
+            product: number;
+            readonly product_slug: string;
+            readonly product_name: string;
+            readonly author: string;
+            /** Оценка */
+            rating: number;
+            /** Отзыв */
+            text: string;
+            /**
+             * Дата
+             * Format: date-time
+             */
+            readonly created_at: string;
         };
         Order: {
             readonly id: number;
@@ -620,6 +765,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Product"][];
         };
+        PaginatedReviewList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Review"][];
+        };
         PatchedDepartmentRequest: {
             name?: string;
             description?: string;
@@ -633,6 +793,47 @@ export interface components {
         };
         PatchedQuantityRequest: {
             quantity?: number;
+        };
+        PatchedStaffCategoryRequest: {
+            /** Название */
+            name?: string;
+            /** Адрес в URL */
+            slug?: string;
+            /** Родительская категория */
+            parent?: number | null;
+            /** Описание */
+            description?: string;
+        };
+        PatchedStaffProductRequest: {
+            /** Название */
+            name?: string;
+            /** Адрес в URL */
+            slug?: string;
+            /** Артикул */
+            sku?: string;
+            /** Категория */
+            category?: number;
+            /** Описание */
+            description?: string;
+            /**
+             * Цена
+             * Format: decimal
+             */
+            price?: string;
+            /**
+             * Старая цена
+             * Format: decimal
+             */
+            old_price?: string | null;
+            /** Остаток */
+            stock?: number;
+            /** Показывать в каталоге */
+            is_active?: boolean;
+            /**
+             * Фото
+             * Format: binary
+             */
+            image?: string;
         };
         Product: {
             readonly id: number;
@@ -667,6 +868,7 @@ export interface components {
             /** Format: double */
             readonly rating: number | null;
             readonly reviews_count: number;
+            readonly can_review: boolean;
         };
         Register: {
             readonly id: number;
@@ -706,6 +908,100 @@ export interface components {
             rating: number;
             /** Отзыв */
             text: string;
+        };
+        StaffCategory: {
+            readonly id: number;
+            /** Название */
+            name: string;
+            /** Адрес в URL */
+            slug: string;
+            /** Родительская категория */
+            parent?: number | null;
+            /** Описание */
+            description?: string;
+        };
+        StaffCategoryRequest: {
+            /** Название */
+            name: string;
+            /** Адрес в URL */
+            slug: string;
+            /** Родительская категория */
+            parent?: number | null;
+            /** Описание */
+            description?: string;
+        };
+        StaffProduct: {
+            readonly id: number;
+            /** Название */
+            name: string;
+            /** Адрес в URL */
+            slug: string;
+            /** Артикул */
+            sku: string;
+            /** Категория */
+            category: number;
+            /** Описание */
+            description?: string;
+            /**
+             * Цена
+             * Format: decimal
+             */
+            price: string;
+            /**
+             * Старая цена
+             * Format: decimal
+             */
+            old_price?: string | null;
+            /** Остаток */
+            stock?: number;
+            /** Показывать в каталоге */
+            is_active?: boolean;
+            /**
+             * Фото
+             * Format: uri
+             */
+            image?: string | null;
+            /**
+             * Создан
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Изменён
+             * Format: date-time
+             */
+            readonly updated_at: string;
+        };
+        StaffProductRequest: {
+            /** Название */
+            name: string;
+            /** Адрес в URL */
+            slug: string;
+            /** Артикул */
+            sku: string;
+            /** Категория */
+            category: number;
+            /** Описание */
+            description?: string;
+            /**
+             * Цена
+             * Format: decimal
+             */
+            price: string;
+            /**
+             * Старая цена
+             * Format: decimal
+             */
+            old_price?: string | null;
+            /** Остаток */
+            stock?: number;
+            /** Показывать в каталоге */
+            is_active?: boolean;
+            /**
+             * Фото
+             * Format: binary
+             */
+            image?: string;
         };
         StatusChangeRequest: {
             status: components["schemas"]["OrderStatusEnum"];
@@ -1078,6 +1374,8 @@ export interface operations {
                  *     * `-name` - Название (по убыванию)
                  */
                 ordering?: ("-created_at" | "-name" | "-price" | "-rating" | "created_at" | "name" | "price" | "rating")[];
+                /** @description A page number within the paginated result set. */
+                page?: number;
                 /** @description Цена до */
                 price_max?: number;
                 /** @description Цена от */
@@ -1098,7 +1396,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Review"][];
+                    "application/json": components["schemas"]["PaginatedReviewList"];
                 };
             };
         };
@@ -1567,6 +1865,377 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Order"];
+                };
+            };
+        };
+    };
+    staff_categories_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffCategory"][];
+                };
+            };
+        };
+    };
+    staff_categories_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffCategoryRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StaffCategoryRequest"];
+                "multipart/form-data": components["schemas"]["StaffCategoryRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffCategory"];
+                };
+            };
+        };
+    };
+    staff_categories_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this категория. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffCategory"];
+                };
+            };
+        };
+    };
+    staff_categories_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this категория. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffCategoryRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StaffCategoryRequest"];
+                "multipart/form-data": components["schemas"]["StaffCategoryRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffCategory"];
+                };
+            };
+        };
+    };
+    staff_categories_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this категория. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    staff_categories_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this категория. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedStaffCategoryRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedStaffCategoryRequest"];
+                "multipart/form-data": components["schemas"]["PatchedStaffCategoryRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffCategory"];
+                };
+            };
+        };
+    };
+    staff_products_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProduct"][];
+                };
+            };
+        };
+    };
+    staff_products_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffProductRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StaffProductRequest"];
+                "multipart/form-data": components["schemas"]["StaffProductRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProduct"];
+                };
+            };
+        };
+    };
+    staff_products_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this товар. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProduct"];
+                };
+            };
+        };
+    };
+    staff_products_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this товар. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffProductRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StaffProductRequest"];
+                "multipart/form-data": components["schemas"]["StaffProductRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProduct"];
+                };
+            };
+        };
+    };
+    staff_products_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this товар. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    staff_products_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this товар. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedStaffProductRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedStaffProductRequest"];
+                "multipart/form-data": components["schemas"]["PatchedStaffProductRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProduct"];
+                };
+            };
+        };
+    };
+    staff_reviews_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationReview"][];
+                };
+            };
+        };
+    };
+    staff_reviews_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this отзыв. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationReview"];
+                };
+            };
+        };
+    };
+    staff_reviews_approve_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this отзыв. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationReview"];
+                };
+            };
+        };
+    };
+    staff_reviews_reject_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this отзыв. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationReview"];
                 };
             };
         };

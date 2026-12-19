@@ -3,6 +3,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter
 from rest_framework.views import APIView
@@ -15,6 +16,10 @@ from .serializers import (
     ReviewSerializer,
     SuggestionSerializer,
 )
+
+
+class ReviewPagination(PageNumberPagination):
+    page_size = 5
 
 
 class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
@@ -46,19 +51,25 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         detail=True,
         methods=["get", "post"],
         permission_classes=[permissions.IsAuthenticatedOrReadOnly],
-        pagination_class=None,
+        pagination_class=ReviewPagination,
     )
     def reviews(self, request, slug=None):
         product = self.get_object()
         if request.method == "GET":
             reviews = product.reviews.filter(is_published=True).select_related("author")
-            return Response(ReviewSerializer(reviews, many=True).data)
+            page = self.paginate_queryset(reviews)
+            return self.get_paginated_response(ReviewSerializer(page, many=True).data)
 
         serializer = ReviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if Review.objects.filter(product=product, author=request.user).exists():
             raise serializers.ValidationError("Вы уже оставили отзыв на этот товар.")
-        serializer.save(product=product, author=request.user)
+        serializer.save(
+            product=product,
+            author=request.user,
+            is_published=False,
+            moderation_status=Review.Moderation.PENDING,
+        )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
