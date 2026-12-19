@@ -3,7 +3,7 @@ name: shop-prod
 x-app: &app
   image: shop-web:${APP_VERSION}
   build:
-    context: .
+    context: ./backend
     target: prod
   env_file: .env.prod
   environment:

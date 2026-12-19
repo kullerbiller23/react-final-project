@@ -345,7 +345,9 @@ class Command(BaseCommand):
                 },
             )
             created_count += created
-            if options["images"] and not product.image:
+            if options["images"] and (
+                not product.image or not product.image.storage.exists(product.image.name)
+            ):
                 product.image.save(f"{sku.lower()}.png", make_image(sku, COLORS[category_slug]))
 
         self.stdout.write(

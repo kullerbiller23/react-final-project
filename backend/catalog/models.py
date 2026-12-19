@@ -138,6 +138,11 @@ class Product(models.Model):
 
 
 class Review(models.Model):
+    class Moderation(models.TextChoices):
+        PENDING = "pending", "На модерации"
+        APPROVED = "approved", "Одобрен"
+        REJECTED = "rejected", "Отклонён"
+
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="reviews", verbose_name="Товар"
     )
@@ -152,6 +157,12 @@ class Review(models.Model):
     )
     text = models.TextField("Отзыв")
     is_published = models.BooleanField("Опубликован", default=True)
+    moderation_status = models.CharField(
+        "Статус модерации",
+        max_length=16,
+        choices=Moderation.choices,
+        default=Moderation.APPROVED,
+    )
     created_at = models.DateTimeField("Дата", auto_now_add=True)
 
     class Meta:
@@ -167,3 +178,13 @@ class Review(models.Model):
 
     def __str__(self):
         return f"{self.product}: {self.rating}★ от {self.author}"
+
+    def approve(self):
+        self.is_published = True
+        self.moderation_status = self.Moderation.APPROVED
+        self.save(update_fields=["is_published", "moderation_status"])
+
+    def reject(self):
+        self.is_published = False
+        self.moderation_status = self.Moderation.REJECTED
+        self.save(update_fields=["is_published", "moderation_status"])

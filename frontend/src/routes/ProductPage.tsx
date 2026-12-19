@@ -4,11 +4,13 @@ import { productQuery } from '../api/queries'
 import AddToCartButton from '../components/AddToCartButton'
 import Breadcrumbs from '../components/Breadcrumbs'
 import Reviews from '../components/Reviews'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatPrice } from '../lib/format'
 
 export default function ProductPage() {
   const { slug } = useParams() as { slug: string }
   const { data: product } = useSuspenseQuery(productQuery(slug))
+  useDocumentTitle(product.name)
 
   return (
     <article className="details">
@@ -26,7 +28,7 @@ export default function ProductPage() {
       <AddToCartButton product={product} />
       <p>{product.description}</p>
       <h2>Отзывы ({product.reviews_count})</h2>
-      <Reviews slug={slug} />
+      <Reviews slug={slug} canReview={product.can_review} />
     </article>
   )
 }

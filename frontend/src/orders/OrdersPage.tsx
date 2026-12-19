@@ -2,9 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { ordersQuery } from '../api/orders'
 import Pagination from '../components/Pagination'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatDate, formatPrice } from '../lib/format'
 
 export default function OrdersPage() {
+  useDocumentTitle('Мои заказы')
   const [searchParams] = useSearchParams()
   const page = Math.max(1, Number(searchParams.get('page')) || 1)
   const { data, isPending, isError, error, isPlaceholderData } = useQuery(ordersQuery({ page }))

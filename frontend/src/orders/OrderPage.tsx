@@ -2,6 +2,7 @@ import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-q
 import { useLocation, useParams } from 'react-router'
 import { api, toApiError } from '../api/client'
 import { orderQuery } from '../api/orders'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatDate, formatPrice } from '../lib/format'
 import { statusLabels } from '../lib/statuses'
 
@@ -10,6 +11,7 @@ export default function OrderPage() {
   const location = useLocation()
   const queryClient = useQueryClient()
   const { data: order } = useSuspenseQuery(orderQuery(id))
+  useDocumentTitle(`Заказ №${order.id}`)
 
   const cancel = useMutation({
     mutationFn: async () => {

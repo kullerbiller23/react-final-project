@@ -1,8 +1,10 @@
 import { Link } from 'react-router'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { formatPrice } from '../lib/format'
 import { useCart } from './useCart'
 
 export default function CartPage() {
+  useDocumentTitle('Корзина')
   const cart = useCart()
 
   if (cart.items.length === 0) {
